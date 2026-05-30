@@ -4,6 +4,7 @@ Phát signal log/progress/finished về cho GUI để cập nhật realtime mà 
 """
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from PySide6.QtCore import QThread, Signal
 
@@ -11,6 +12,10 @@ try:
     from yt_dlp import YoutubeDL
 except ImportError:  # yt-dlp chưa cài
     YoutubeDL = None
+
+# Dùng player client "android" của YouTube: nhẹ hơn và tránh được lỗi
+# "Sign in to confirm you're not a bot" khi gửi nhiều request.
+YT_EXTRACTOR_ARGS = {"youtube": {"player_client": ["android"]}}
 
 
 def get_ffmpeg_location():
@@ -108,15 +113,84 @@ class DownloadWorker(QThread):
         return entries
 
     def _select(self, entries):
-        if self.sort_mode == "oldest":
+        """Chọn & sắp xếp video theo chế độ.
+
+        Danh sách flat từ tab /videos đã theo thứ tự mới nhất -> cũ nhất, nên:
+        - newest: giữ nguyên thứ tự
+        - oldest: đảo ngược
+        - popular: phải lấy view_count thật (flat không có) rồi xếp theo view giảm dần
+        """
+        mode = self.sort_mode
+        if mode == "oldest":
             ordered = list(reversed(entries))
-        elif self.sort_mode == "popular":
-            ordered = sorted(entries, key=lambda e: e.get("view_count") or 0, reverse=True)
+        elif mode == "popular":
+            # Toàn bộ thì tải hết, không cần xếp hạng -> bỏ qua bước lấy view (chậm)
+            if self.count <= 0:
+                ordered = list(entries)
+            else:
+                ordered = self._rank_by_views(entries)
         else:  # newest
             ordered = list(entries)
         if self.count > 0:
             ordered = ordered[: self.count]
         return ordered
+
+    def _rank_by_views(self, entries):
+        """Lấy lượt xem của TẤT CẢ video (đa luồng) rồi xếp theo view giảm dần.
+
+        Cần quét toàn bộ kênh vì video phổ biến nhất thường là video cũ,
+        không nằm trong số mới nhất.
+        """
+        total = len(entries)
+        self.log.emit(
+            f"Đang phân tích lượt xem của {total} video để xếp hạng phổ biến "
+            f"(có thể mất vài chục giây)..."
+        )
+        views = {}
+        done = 0
+        ok = 0
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futures = {pool.submit(self._fetch_view_count, e): e for e in entries}
+            for fut in as_completed(futures):
+                if self._cancel:
+                    break
+                vid, vc = fut.result()
+                views[vid] = vc or 0
+                if vc is not None:
+                    ok += 1
+                done += 1
+                if done % 20 == 0 or done == total:
+                    self.log.emit(f"  Đã phân tích {done}/{total} video...")
+        if ok == 0:
+            self.log.emit(
+                "  ⚠ Không lấy được lượt xem của video nào (có thể bị YouTube chặn). "
+                "Sẽ giữ thứ tự mới nhất."
+            )
+        elif ok < total:
+            self.log.emit(f"  ⚠ Chỉ lấy được lượt xem của {ok}/{total} video.")
+        ordered = sorted(
+            entries, key=lambda e: views.get(e.get("id"), 0), reverse=True
+        )
+        return ordered
+
+    def _fetch_view_count(self, entry):
+        """Trả về (video_id, view_count) cho 1 video."""
+        vid = entry.get("id")
+        opts = {
+            "skip_download": True,
+            "quiet": True,
+            "no_warnings": True,
+            "ignoreerrors": True,
+            "extractor_args": YT_EXTRACTOR_ARGS,
+        }
+        try:
+            with YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(
+                    f"https://www.youtube.com/watch?v={vid}", download=False
+                )
+            return vid, (info or {}).get("view_count")
+        except Exception:  # noqa: BLE001
+            return vid, None
 
     def _download_one(self, entry):
         vid = entry.get("url") or entry.get("webpage_url") or entry.get("id")
@@ -140,6 +214,7 @@ class DownloadWorker(QThread):
             "no_warnings": True,
             "ignoreerrors": True,
             "progress_hooks": [self._hook],
+            "extractor_args": YT_EXTRACTOR_ARGS,
         }
         ff = get_ffmpeg_location()
         if ff:
