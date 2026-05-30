@@ -3,6 +3,7 @@
 Phát signal log/progress/finished về cho GUI để cập nhật realtime mà không treo UI.
 """
 import os
+import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -95,6 +96,13 @@ class DownloadWorker(QThread):
                 self.finished_signal.emit(True, f"Xong! Đã tải {ok}/{total} video thành MP3.")
         except Exception as ex:  # noqa: BLE001
             self.finished_signal.emit(False, f"Lỗi: {ex}")
+        finally:
+            self._cleanup_tmp()
+
+    def _cleanup_tmp(self):
+        """Xóa thư mục tạm sau khi xong (chứa file trung gian khi convert)."""
+        tmp = os.path.join(self.out_dir, ".tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
 
     # ------------------------------------------------------------------ #
     def _list_videos(self):
@@ -205,7 +213,13 @@ class DownloadWorker(QThread):
             # Ưu tiên luồng AUDIO-ONLY (m4a/webm) - tải nhẹ & nhanh, không tải cả video.
             # Chỉ khi không có audio-only mới chịu lấy bản video gộp rồi tách nhạc.
             "format": "bestaudio[ext=m4a]/bestaudio/best",
-            "outtmpl": os.path.join(self.out_dir, "%(title)s.%(ext)s"),
+            "outtmpl": "%(title)s.%(ext)s",
+            # File tải/convert trung gian nằm trong .tmp; chỉ file .mp3 cuối cùng
+            # mới xuất hiện ở thư mục đích -> user không thấy file lạ lúc convert.
+            "paths": {
+                "home": self.out_dir,
+                "temp": os.path.join(self.out_dir, ".tmp"),
+            },
             "postprocessors": [
                 {
                     "key": "FFmpegExtractAudio",
