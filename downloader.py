@@ -13,9 +13,10 @@ try:
 except ImportError:  # yt-dlp chưa cài
     YoutubeDL = None
 
-# Dùng player client "android" của YouTube: nhẹ hơn và tránh được lỗi
-# "Sign in to confirm you're not a bot" khi gửi nhiều request.
-YT_EXTRACTOR_ARGS = {"youtube": {"player_client": ["android"]}}
+# CHỈ dùng cho bước LẤY LƯỢT XEM (metadata, không tải file): player client
+# "android" nhẹ và tránh lỗi "Sign in to confirm you're not a bot" khi quét nhiều
+# video. KHÔNG dùng cho bước tải vì android không cấp luồng audio-only.
+YT_VIEWCOUNT_EXTRACTOR_ARGS = {"youtube": {"player_client": ["android"]}}
 
 
 def get_ffmpeg_location():
@@ -181,7 +182,7 @@ class DownloadWorker(QThread):
             "quiet": True,
             "no_warnings": True,
             "ignoreerrors": True,
-            "extractor_args": YT_EXTRACTOR_ARGS,
+            "extractor_args": YT_VIEWCOUNT_EXTRACTOR_ARGS,
         }
         try:
             with YoutubeDL(opts) as ydl:
@@ -201,7 +202,9 @@ class DownloadWorker(QThread):
             return False
 
         opts = {
-            "format": "bestaudio/best",
+            # Ưu tiên luồng AUDIO-ONLY (m4a/webm) - tải nhẹ & nhanh, không tải cả video.
+            # Chỉ khi không có audio-only mới chịu lấy bản video gộp rồi tách nhạc.
+            "format": "bestaudio[ext=m4a]/bestaudio/best",
             "outtmpl": os.path.join(self.out_dir, "%(title)s.%(ext)s"),
             "postprocessors": [
                 {
@@ -214,7 +217,9 @@ class DownloadWorker(QThread):
             "no_warnings": True,
             "ignoreerrors": True,
             "progress_hooks": [self._hook],
-            "extractor_args": YT_EXTRACTOR_ARGS,
+            # KHÔNG ép player_client=android ở đây: client android chỉ trả về bản
+            # video gộp (itag 18) nên sẽ tải cả video. Dùng client mặc định để
+            # YouTube cấp luồng audio-only đúng như mong muốn.
         }
         ff = get_ffmpeg_location()
         if ff:
