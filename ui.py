@@ -1,0 +1,166 @@
+"""Giao diện PySide6 cho SoundTool."""
+import os
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from downloader import DownloadWorker
+
+SORT_OPTIONS = [
+    ("Mới nhất", "newest"),
+    ("Phổ biến (nhiều view)", "popular"),
+    ("Cũ nhất", "oldest"),
+]
+COUNT_OPTIONS = [
+    ("5 video", 5),
+    ("10 video", 10),
+    ("20 video", 20),
+    ("Toàn bộ", 0),
+]
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("SoundTool - Tải audio từ kênh YouTube")
+        self.resize(720, 560)
+        self.worker = None
+        self.out_dir = os.path.join(os.getcwd(), "downloads")
+
+        central = QWidget()
+        self.setCentralWidget(central)
+        root = QVBoxLayout(central)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(10)
+
+        # --- URL kênh ---
+        root.addWidget(QLabel("URL kênh YouTube:"))
+        self.url_input = QLineEdit()
+        self.url_input.setPlaceholderText("https://www.youtube.com/@channelABC")
+        root.addWidget(self.url_input)
+
+        # --- Tuỳ chọn sắp xếp + số lượng ---
+        opts = QHBoxLayout()
+        opts.addWidget(QLabel("Sắp xếp:"))
+        self.sort_combo = QComboBox()
+        for label, _ in SORT_OPTIONS:
+            self.sort_combo.addItem(label)
+        opts.addWidget(self.sort_combo)
+
+        opts.addSpacing(16)
+        opts.addWidget(QLabel("Số lượng:"))
+        self.count_combo = QComboBox()
+        for label, _ in COUNT_OPTIONS:
+            self.count_combo.addItem(label)
+        opts.addWidget(self.count_combo)
+        opts.addStretch(1)
+        root.addLayout(opts)
+
+        # --- Thư mục lưu ---
+        out_row = QHBoxLayout()
+        out_row.addWidget(QLabel("Lưu vào:"))
+        self.out_label = QLineEdit(self.out_dir)
+        self.out_label.setReadOnly(True)
+        out_row.addWidget(self.out_label, 1)
+        self.browse_btn = QPushButton("Chọn...")
+        self.browse_btn.clicked.connect(self.choose_dir)
+        out_row.addWidget(self.browse_btn)
+        root.addLayout(out_row)
+
+        # --- Nút tải / hủy ---
+        btn_row = QHBoxLayout()
+        self.download_btn = QPushButton("⬇  Tải audio")
+        self.download_btn.clicked.connect(self.start_download)
+        self.download_btn.setMinimumHeight(38)
+        btn_row.addWidget(self.download_btn, 2)
+        self.cancel_btn = QPushButton("Hủy")
+        self.cancel_btn.clicked.connect(self.cancel_download)
+        self.cancel_btn.setEnabled(False)
+        self.cancel_btn.setMinimumHeight(38)
+        btn_row.addWidget(self.cancel_btn, 1)
+        root.addLayout(btn_row)
+
+        # --- Thanh tiến trình ---
+        self.progress = QProgressBar()
+        self.progress.setValue(0)
+        self.progress.setFormat("%v / %m video")
+        root.addWidget(self.progress)
+
+        # --- Vùng log terminal ---
+        root.addWidget(QLabel("Log:"))
+        self.log_view = QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setFont(QFont("monospace", 10))
+        self.log_view.setStyleSheet(
+            "QPlainTextEdit { background:#111; color:#d6d6d6;"
+            " border:1px solid #333; }"
+        )
+        root.addWidget(self.log_view, 1)
+
+    # ------------------------------------------------------------------ #
+    def choose_dir(self):
+        path = QFileDialog.getExistingDirectory(self, "Chọn thư mục lưu", self.out_dir)
+        if path:
+            self.out_dir = path
+            self.out_label.setText(path)
+
+    def append_log(self, text):
+        self.log_view.appendPlainText(text)
+        self.log_view.verticalScrollBar().setValue(
+            self.log_view.verticalScrollBar().maximum()
+        )
+
+    def set_progress(self, current, total):
+        self.progress.setMaximum(max(total, 1))
+        self.progress.setValue(current)
+
+    # ------------------------------------------------------------------ #
+    def start_download(self):
+        url = self.url_input.text().strip()
+        if not url:
+            self.append_log("⚠ Vui lòng nhập URL kênh YouTube.")
+            return
+
+        sort_mode = SORT_OPTIONS[self.sort_combo.currentIndex()][1]
+        count = COUNT_OPTIONS[self.count_combo.currentIndex()][1]
+
+        self.log_view.clear()
+        self.progress.setValue(0)
+        self._set_running(True)
+
+        self.worker = DownloadWorker(url, sort_mode, count, self.out_dir)
+        self.worker.log.connect(self.append_log)
+        self.worker.progress.connect(self.set_progress)
+        self.worker.finished_signal.connect(self.on_finished)
+        self.worker.start()
+
+    def cancel_download(self):
+        if self.worker and self.worker.isRunning():
+            self.append_log("\n⏹ Đang hủy...")
+            self.worker.cancel()
+            self.cancel_btn.setEnabled(False)
+
+    def on_finished(self, success, message):
+        self.append_log(("\n✅ " if success else "\n❌ ") + message)
+        self._set_running(False)
+
+    def _set_running(self, running):
+        self.download_btn.setEnabled(not running)
+        self.cancel_btn.setEnabled(running)
+        self.url_input.setEnabled(not running)
+        self.sort_combo.setEnabled(not running)
+        self.count_combo.setEnabled(not running)
+        self.browse_btn.setEnabled(not running)
