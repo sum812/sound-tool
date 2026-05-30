@@ -43,17 +43,28 @@ def normalize_channel_url(url):
     return url + "/videos"
 
 
+def _skip_live_filter(info):
+    """match_filter cho yt-dlp: bỏ qua video đang phát/sắp phát trực tiếp.
+
+    Trả về chuỗi lý do (=> bỏ qua) hoặc None (=> tải bình thường).
+    """
+    if info.get("live_status") in ("is_live", "is_upcoming", "post_live"):
+        return "Bỏ qua: video đang/sắp phát trực tiếp (livestream)."
+    return None
+
+
 class DownloadWorker(QThread):
     log = Signal(str)
     progress = Signal(int, int)        # (đã xong, tổng)
     finished_signal = Signal(bool, str)  # (thành công?, thông điệp)
 
-    def __init__(self, channel_url, sort_mode, count, out_dir):
+    def __init__(self, channel_url, sort_mode, count, out_dir, download_thumbnail=False):
         super().__init__()
         self.channel_url = channel_url
         self.sort_mode = sort_mode    # 'newest' | 'popular' | 'oldest'
         self.count = int(count)       # 0 = toàn bộ
         self.out_dir = out_dir
+        self.download_thumbnail = download_thumbnail
         self._cancel = False
         self._last_pct = -1
 
@@ -231,10 +242,19 @@ class DownloadWorker(QThread):
             "no_warnings": True,
             "ignoreerrors": True,
             "progress_hooks": [self._hook],
+            # Bỏ qua video đang LIVE / sắp phát (stream không có điểm kết thúc,
+            # nếu tải sẽ chạy mãi không dừng).
+            "match_filter": _skip_live_filter,
             # KHÔNG ép player_client=android ở đây: client android chỉ trả về bản
             # video gộp (itag 18) nên sẽ tải cả video. Dùng client mặc định để
             # YouTube cấp luồng audio-only đúng như mong muốn.
         }
+        if self.download_thumbnail:
+            # Tải kèm ảnh thumbnail và convert sang .jpg cho dễ xem trên Windows.
+            opts["writethumbnail"] = True
+            opts["postprocessors"].append(
+                {"key": "FFmpegThumbnailsConvertor", "format": "jpg"}
+            )
         ff = get_ffmpeg_location()
         if ff:
             opts["ffmpeg_location"] = ff

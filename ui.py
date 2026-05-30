@@ -4,6 +4,7 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -68,6 +69,10 @@ class MainWindow(QMainWindow):
         opts.addWidget(self.count_combo)
         opts.addStretch(1)
         root.addLayout(opts)
+
+        # --- Tuỳ chọn thêm ---
+        self.thumb_check = QCheckBox("Tải kèm thumbnail (ảnh bìa .jpg)")
+        root.addWidget(self.thumb_check)
 
         # --- Thư mục lưu ---
         out_row = QHBoxLayout()
@@ -141,7 +146,10 @@ class MainWindow(QMainWindow):
         self.progress.setValue(0)
         self._set_running(True)
 
-        self.worker = DownloadWorker(url, sort_mode, count, self.out_dir)
+        self.worker = DownloadWorker(
+            url, sort_mode, count, self.out_dir,
+            download_thumbnail=self.thumb_check.isChecked(),
+        )
         self.worker.log.connect(self.append_log)
         self.worker.progress.connect(self.set_progress)
         self.worker.finished_signal.connect(self.on_finished)
@@ -164,3 +172,4 @@ class MainWindow(QMainWindow):
         self.sort_combo.setEnabled(not running)
         self.count_combo.setEnabled(not running)
         self.browse_btn.setEnabled(not running)
+        self.thumb_check.setEnabled(not running)
