@@ -79,6 +79,10 @@ python main.py
 3. **Ghép video** ảnh tĩnh + MP3 → `.mp4` 1280×720. Tối ưu cho audio dài: encode
    ở fps thấp + **copy thẳng MP3** (không re-encode) → nhanh kể cả video 2 tiếng.
 
+Mỗi video lưu trong **một thư mục riêng, đánh số từ 01**, gồm: MP3, thumbnail gốc
+(`.jpg`), thumbnail mới (`_thumb.jpg`) và video (`.mp4`). Log hiển thị thời gian
+từng bước (tải / làm thumbnail / ghép video) và tổng thời gian.
+
 ---
 
 ## Build file exe trên máy Windows (tùy chọn)
@@ -99,14 +103,14 @@ pyinstaller --onefile --windowed --name SoundTool --add-binary "ffmpeg.exe;." `
 
 ## Cấu trúc
 
-```
+```text
 sound-tool/
 ├── main.py           # Khởi động app
 ├── ui.py             # Giao diện PySide6
 ├── downloader.py     # Worker QThread: yt-dlp + điều phối tạo video
 ├── thumb_gen.py      # Làm mới thumbnail: rembg (tách nền) + Pillow (nền + chữ)
 ├── make_video.py     # Ghép ảnh tĩnh + MP3 thành MP4 (ffmpeg)
-├── assets/font.ttf   # Font đậm (DejaVu Sans) để vẽ tiêu đề, hỗ trợ tiếng Việt
+├── assets/font.ttc   # Font đậm Noto Sans CJK (vẽ tiêu đề: Việt + Nhật/Trung/Hàn)
 ├── requirements.txt
 └── .github/workflows/build.yml   # CI build exe + release
 ```

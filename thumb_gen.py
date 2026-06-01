@@ -47,17 +47,20 @@ def _base_dir():
 
 
 def _font(size):
+    # (đường dẫn, index trong file .ttc). Noto Sans CJK JP phủ cả Latin/Việt + CJK
+    # + kana -> 1 font dùng cho mọi ngôn ngữ (tránh ô vuông với tiêu đề Nhật/Trung).
     candidates = [
-        os.path.join(_base_dir(), "assets", "font.ttf"),
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "C:\\Windows\\Fonts\\arialbd.ttf",
-        "C:\\Windows\\Fonts\\segoeuib.ttf",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        (os.path.join(_base_dir(), "assets", "font.ttc"), 0),
+        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 0),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
+        ("C:\\Windows\\Fonts\\YuGothB.ttc", 0),
+        ("C:\\Windows\\Fonts\\msgothic.ttc", 0),
+        ("C:\\Windows\\Fonts\\arialbd.ttf", 0),
     ]
-    for p in candidates:
+    for path, idx in candidates:
         try:
-            if os.path.exists(p):
-                return ImageFont.truetype(p, size)
+            if os.path.exists(path):
+                return ImageFont.truetype(path, size, index=idx)
         except Exception:  # noqa: BLE001
             continue
     return ImageFont.load_default()
@@ -81,10 +84,13 @@ _EMOJI = re.compile(
 
 def _clean_title(text):
     text = _EMOJI.sub("", text or "")
-    # Bỏ phần tên kênh phía sau dấu "|" (vd "Tiêu đề | The Soul Mirror").
-    if "|" in text:
-        text = text.split("|", 1)[0]
-    text = re.sub(r"\s+", " ", text).strip(" |-–—·•")
+    # Cắt phần mô tả/tên kênh phía sau các dấu phân tách phổ biến, giữ phần tiêu
+    # đề chính (vd "ナイツ 傑作漫才#10【睡眠用…】" -> "ナイツ 傑作漫才#10";
+    # "Tiêu đề | Channel" -> "Tiêu đề").
+    for sep in ("|", "｜", "【", "（", "(", "["):
+        if sep in text:
+            text = text.split(sep, 1)[0]
+    text = re.sub(r"\s+", " ", text).strip(" |-–—·•_")
     return text
 
 
@@ -148,9 +154,20 @@ def _bottom_shade():
 
 # --------------------------------------------------------------------------- #
 def _wrap(draw, text, font, max_w):
-    words = text.split()
+    # Tách theo từ; với chữ CJK (ít/không có dấu cách) thì từ quá dài sẽ được
+    # tách tiếp theo từng ký tự để vẫn vừa khung.
     lines, cur = [], ""
-    for w in words:
+    for w in text.split():
+        while draw.textlength(w, font=font) > max_w and len(w) > 1:
+            cut = len(w)
+            while cut > 1 and draw.textlength(w[:cut], font=font) > max_w:
+                cut -= 1
+            piece = w[:cut]
+            if cur:
+                lines.append(cur)
+                cur = ""
+            lines.append(piece)
+            w = w[cut:]
         test = (cur + " " + w).strip()
         if not cur or draw.textlength(test, font=font) <= max_w:
             cur = test

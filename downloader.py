@@ -5,6 +5,7 @@ Phát signal log/progress/finished về cho GUI để cập nhật realtime mà 
 import os
 import shutil
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from PySide6.QtCore import QThread, Signal
@@ -98,19 +99,26 @@ class DownloadWorker(QThread):
             self.progress.emit(0, total)
 
             ok = 0
+            batch_start = time.time()
             for i, entry in enumerate(selected, 1):
                 if self._cancel:
                     break
                 title = entry.get("title") or entry.get("id") or "video"
                 self.log.emit(f"\n[{i}/{total}] {title}")
-                if self._download_one(entry):
+                t0 = time.time()
+                if self._download_one(entry, i):
                     ok += 1
+                self.log.emit(f"  ⏱ Tổng video này: {time.time() - t0:.1f}s")
                 self.progress.emit(i, total)
 
+            elapsed = time.time() - batch_start
+            mm, ss = divmod(int(elapsed), 60)
             if self._cancel:
-                self.finished_signal.emit(False, f"Đã hủy. Hoàn tất {ok}/{total} video.")
+                self.finished_signal.emit(
+                    False, f"Đã hủy. Hoàn tất {ok}/{total} video trong {mm}m{ss:02d}s.")
             else:
-                self.finished_signal.emit(True, f"Xong! Đã tải {ok}/{total} video thành MP3.")
+                self.finished_signal.emit(
+                    True, f"Xong! Đã tải {ok}/{total} video trong {mm}m{ss:02d}s.")
         except Exception as ex:  # noqa: BLE001
             self.finished_signal.emit(False, f"Lỗi: {ex}")
         finally:
@@ -218,7 +226,7 @@ class DownloadWorker(QThread):
         except Exception:  # noqa: BLE001
             return vid, None
 
-    def _download_one(self, entry):
+    def _download_one(self, entry, index=1):
         vid = entry.get("url") or entry.get("webpage_url") or entry.get("id")
         if vid and not str(vid).startswith("http"):
             vid = f"https://www.youtube.com/watch?v={vid}"
@@ -226,11 +234,13 @@ class DownloadWorker(QThread):
             self.log.emit("  Bỏ qua: không xác định được URL video.")
             return False
 
+        # Mỗi video một thư mục riêng, đánh số từ 01: "01 - <tiêu đề>/".
+        folder = f"{index:02d} - %(title).70B"
         opts = {
             # Ưu tiên luồng AUDIO-ONLY (m4a/webm) - tải nhẹ & nhanh, không tải cả video.
             # Chỉ khi không có audio-only mới chịu lấy bản video gộp rồi tách nhạc.
             "format": "bestaudio[ext=m4a]/bestaudio/best",
-            "outtmpl": "%(title)s.%(ext)s",
+            "outtmpl": os.path.join(folder, "%(title)s.%(ext)s"),
             # File tải/convert trung gian nằm trong .tmp; chỉ file .mp3 cuối cùng
             # mới xuất hiện ở thư mục đích -> user không thấy file lạ lúc convert.
             "paths": {
@@ -267,8 +277,10 @@ class DownloadWorker(QThread):
 
         self._last_pct = -1
         try:
+            t = time.time()
             with YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(vid, download=True)
+            self.log.emit(f"  ⏱ Tải + tách MP3: {time.time() - t:.1f}s")
             if self.make_video and not self._cancel:
                 self._make_video(info)
             return True
@@ -302,18 +314,18 @@ class DownloadWorker(QThread):
         emit = lambda m: self.log.emit(m)  # noqa: E731
         title = info.get("title") or os.path.basename(stem)
 
-        # Ảnh nháp để trong .tmp -> tự xoá khi xong. Chỉ giữ MP3 + MP4 + ảnh bìa.
-        tmpdir = os.path.join(self.out_dir, ".tmp")
-        os.makedirs(tmpdir, exist_ok=True)
-        name = os.path.splitext(os.path.basename(mp3_path))[0]
-        final_thumb = os.path.join(tmpdir, name + "_thumb.jpg")
+        # Thumbnail mới lưu NGAY cạnh MP3 (đuôi _thumb.jpg) để user xem được,
+        # không cất vào .tmp nữa.
+        final_thumb = stem + "_thumb.jpg"
 
         # --- Làm mới thumbnail: tách nền + nền mới + vẽ lại tiêu đề ---
         try:
             import thumb_gen
+            t = time.time()
             made = thumb_gen.regenerate(
                 thumb, final_thumb, title=title,
                 bg_style=self.bg_style, text_color=self.text_color, log=emit)
+            self.log.emit(f"  ⏱ Làm thumbnail: {time.time() - t:.1f}s")
             if not made:
                 final_thumb = thumb  # lỗi -> dùng ảnh gốc
         except ImportError:
@@ -323,10 +335,12 @@ class DownloadWorker(QThread):
         # --- Ghép ảnh + MP3 thành video MP4 ---
         try:
             import make_video as mv
+            t = time.time()
             mv.make_video(
                 final_thumb, mp3_path, stem + ".mp4",
                 ffmpeg_dir=ff, log=emit,
             )
+            self.log.emit(f"  ⏱ Ghép video: {time.time() - t:.1f}s")
         except ImportError:
             self.log.emit("  ⚠ Thiếu module make_video — bỏ qua tạo video.")
 
