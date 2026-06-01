@@ -50,6 +50,12 @@ COLOR_OPTIONS = [
     ("Hồng", "#FF4FA3"),
     ("Đen", "#111111"),
 ]
+EFFECT_OPTIONS = [
+    ("snow", "Tuyết"),
+    ("sakura", "Hoa anh đào"),
+    ("leaves", "Lá rơi"),
+    ("bokeh", "Đốm sáng"),
+]
 
 
 class MainWindow(QMainWindow):
@@ -115,6 +121,21 @@ class MainWindow(QMainWindow):
         style_row.addStretch(1)
         root.addLayout(style_row)
 
+        # --- Giữ tracklist + hiệu ứng ---
+        self.tracklist_check = QCheckBox(
+            "Giữ tracklist (timeline) & xếp lại 3 cột")
+        root.addWidget(self.tracklist_check)
+
+        fx_row = QHBoxLayout()
+        fx_row.addWidget(QLabel("Hiệu ứng:"))
+        self.fx_checks = {}
+        for key, label in EFFECT_OPTIONS:
+            cb = QCheckBox(label)
+            self.fx_checks[key] = cb
+            fx_row.addWidget(cb)
+        fx_row.addStretch(1)
+        root.addLayout(fx_row)
+
         self._on_video_toggled(False)
 
         # --- Thư mục lưu ---
@@ -162,6 +183,9 @@ class MainWindow(QMainWindow):
     def _on_video_toggled(self, checked):
         self.bg_combo.setEnabled(checked)
         self.color_combo.setEnabled(checked)
+        self.tracklist_check.setEnabled(checked)
+        for cb in self.fx_checks.values():
+            cb.setEnabled(checked)
 
     def choose_dir(self):
         path = QFileDialog.getExistingDirectory(self, "Chọn thư mục lưu", self.out_dir)
@@ -196,6 +220,7 @@ class MainWindow(QMainWindow):
         make_video = self.video_check.isChecked()
         bg_style = BG_OPTIONS[self.bg_combo.currentIndex()][1]
         text_color = COLOR_OPTIONS[self.color_combo.currentIndex()][1]
+        effects = [k for k, _ in EFFECT_OPTIONS if self.fx_checks[k].isChecked()]
 
         self.worker = DownloadWorker(
             url, sort_mode, count, self.out_dir,
@@ -203,6 +228,8 @@ class MainWindow(QMainWindow):
             make_video=make_video,
             bg_style=bg_style,
             text_color=text_color,
+            keep_tracklist=self.tracklist_check.isChecked(),
+            effects=effects,
         )
         self.worker.log.connect(self.append_log)
         self.worker.progress.connect(self.set_progress)
@@ -229,7 +256,8 @@ class MainWindow(QMainWindow):
         self.thumb_check.setEnabled(not running)
         self.video_check.setEnabled(not running)
         if running:
-            for w in (self.bg_combo, self.color_combo):
+            for w in ([self.bg_combo, self.color_combo, self.tracklist_check]
+                      + list(self.fx_checks.values())):
                 w.setEnabled(False)
         else:
             self._on_video_toggled(self.video_check.isChecked())

@@ -9,3 +9,6 @@ rembg[cpu]>=2.0.50
 # OpenCV: phát hiện mặt (cắt bỏ danh sách chữ 2 mép) + lọc mask. rembg đã kéo theo
 # nhưng khai báo rõ để chắc chắn.
 opencv-python-headless>=4.8
+# OCR (chạy onnxruntime, nhẹ, không torch): nhận diện vị trí dòng tracklist để
+# cắt & xếp lại theo cột. Tự tải model ~12MB lần đầu.
+rapidocr-onnxruntime>=1.3

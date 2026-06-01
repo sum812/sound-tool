@@ -61,7 +61,8 @@ class DownloadWorker(QThread):
 
     def __init__(self, channel_url, sort_mode, count, out_dir,
                  download_thumbnail=False, make_video=False,
-                 bg_style="gradient", text_color=""):
+                 bg_style="gradient", text_color="",
+                 keep_tracklist=False, effects=None):
         super().__init__()
         self.channel_url = channel_url
         self.sort_mode = sort_mode    # 'newest' | 'popular' | 'oldest'
@@ -72,6 +73,8 @@ class DownloadWorker(QThread):
         self.download_thumbnail = download_thumbnail or make_video
         self.bg_style = bg_style      # 'gradient' | 'blur' | 'solid'
         self.text_color = (text_color or "").strip()
+        self.keep_tracklist = keep_tracklist
+        self.effects = effects or []
         self._cancel = False
         self._last_pct = -1
 
@@ -324,7 +327,9 @@ class DownloadWorker(QThread):
             t = time.time()
             made = thumb_gen.regenerate(
                 thumb, final_thumb, title=title,
-                bg_style=self.bg_style, text_color=self.text_color, log=emit)
+                bg_style=self.bg_style, text_color=self.text_color,
+                keep_tracklist=self.keep_tracklist, effects=self.effects,
+                log=emit)
             self.log.emit(f"  ⏱ Làm thumbnail: {time.time() - t:.1f}s")
             if not made:
                 final_thumb = thumb  # lỗi -> dùng ảnh gốc

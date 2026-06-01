@@ -43,10 +43,13 @@ jobs:
             --add-data "assets;assets" `
             --hidden-import make_video `
             --hidden-import thumb_gen `
+            --hidden-import tracklist `
+            --hidden-import effects `
             --collect-all PIL `
             --collect-all rembg `
             --collect-all onnxruntime `
             --collect-all cv2 `
+            --collect-all rapidocr_onnxruntime `
             main.py
 
       - name: Upload artifact

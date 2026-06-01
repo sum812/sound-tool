@@ -76,6 +76,11 @@ python main.py
      Xanh ngọc, Đỏ→Đen, Vàng→Cam, Xanh lá / Nền mờ từ ảnh gốc).
    - Vẽ lại tiêu đề bằng font đậm, có viền tối, **chọn màu chữ** từ danh sách
      (Vàng / Trắng / Đỏ / Cam / Xanh lá / Xanh dương / Hồng / Đen).
+   - **Giữ tracklist (timeline)**: OCR tìm vị trí từng dòng (mốc theo số 01-20,
+     nội suy dòng OCR bỏ sót), cắt **pixel gốc** nên giữ đúng chữ Nhật/Việt, rồi
+     **xếp lại 3 cột**. Ảnh không có tracklist thì tự bỏ qua.
+   - **Hiệu ứng tĩnh** (chọn nhiều): Tuyết / Hoa anh đào / Lá rơi / Đốm sáng —
+     rắc lên thumbnail, không ảnh hưởng tốc độ ghép video.
    - Nếu ảnh không có chủ thể rõ (vd thumbnail lyric) → tự fallback: giữ ảnh gốc +
      tăng tương phản/độ tươi + dải tiêu đề.
 3. **Ghép video** ảnh tĩnh + MP3 → `.mp4` 1280×720. Tối ưu cho audio dài: encode
@@ -111,6 +116,8 @@ sound-tool/
 ├── ui.py             # Giao diện PySide6
 ├── downloader.py     # Worker QThread: yt-dlp + điều phối tạo video
 ├── thumb_gen.py      # Làm mới thumbnail: rembg (tách nền) + Pillow (nền + chữ)
+├── tracklist.py      # OCR + cắt pixel gốc, xếp lại tracklist theo cột
+├── effects.py        # Hiệu ứng tĩnh (tuyết / hoa / lá / đốm sáng)
 ├── make_video.py     # Ghép ảnh tĩnh + MP3 thành MP4 (ffmpeg)
 ├── assets/font.ttc   # Font đậm Noto Sans CJK (vẽ tiêu đề: Việt + Nhật/Trung/Hàn)
 ├── requirements.txt

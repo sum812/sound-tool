@@ -294,8 +294,50 @@ def _place_subject(canvas, subject_rgba):
 
 
 # --------------------------------------------------------------------------- #
+def _layout_subject(original, title, fill, bg_style, subject):
+    canvas = _make_bg(bg_style, original, title).convert("RGBA")
+    subj_x = _place_subject(canvas, subject)
+    text_area_w = max(360, subj_x - 90)
+    _draw_block(canvas, title, fill, (50, text_area_w, CANVAS[1] * 0.82))
+    return canvas.convert("RGB")
+
+
+def _layout_postprocess(original, title, fill):
+    img = ImageOps.fit(original, CANVAS, Image.LANCZOS)
+    img = ImageOps.autocontrast(img, cutoff=1)
+    img = ImageEnhance.Color(img).enhance(1.18)
+    img = ImageEnhance.Contrast(img).enhance(1.1).convert("RGBA")
+    img.alpha_composite(_bottom_shade())
+    img = img.convert("RGB")
+    draw = ImageDraw.Draw(img)
+    _, lines, line_h, _ = _fit_text(draw, title, CANVAS[0] - 100,
+                                    CANVAS[1] * 0.36, max_size=96)
+    _draw_block(img, title, fill, (50, CANVAS[0] - 100, CANVAS[1] * 0.36),
+                anchor_top=CANVAS[1] - line_h * len(lines) - 48)
+    return img
+
+
+def _layout_tracklist(original, title, fill, bg_style, subject, cov, block):
+    """Bố cục: tiêu đề (trái) + người (phải) ở dải trên, tracklist 3 cột bên dưới."""
+    W, H = CANVAS
+    canvas = _make_bg(bg_style, original, title).convert("RGBA")
+    top_h = int(H * 0.30)
+    title_w = W - 100
+    if subject is not None and 0.02 <= cov <= 0.95:
+        bbox = subject.getbbox()
+        s = subject.crop(bbox) if bbox else subject
+        th = int(H * 0.42)
+        s = s.resize((max(1, int(s.width * th / s.height)), th), Image.LANCZOS)
+        px = W - s.width - 8
+        canvas.alpha_composite(s.convert("RGBA"), (px, 0))
+        title_w = max(360, px - 70)
+    _draw_block(canvas, title, fill, (50, title_w, top_h * 0.95), anchor_top=18)
+    canvas.alpha_composite(block, (40, top_h))
+    return canvas.convert("RGB")
+
+
 def regenerate(original_path, out_path, title="", bg_style="gradient",
-               text_color="", log=print):
+               text_color="", keep_tracklist=False, effects=None, log=print):
     """Làm mới thumbnail -> lưu ra out_path (1280x720 .jpg). Trả out_path/None."""
     if not (original_path and os.path.exists(original_path)):
         log("  ⚠ Không có ảnh gốc để làm thumbnail.")
@@ -315,29 +357,33 @@ def regenerate(original_path, out_path, title="", bg_style="gradient",
         log(f"  ⚠ Tách nền lỗi ({ex}) — dùng chế độ hậu kỳ ảnh gốc.")
         subject, cov = None, 0.0
 
-    # Có chủ thể rõ ràng (không quá nhỏ, không phủ kín cả ảnh).
-    if subject is not None and 0.04 <= cov <= 0.92:
+    block = None
+    if keep_tracklist:
+        try:
+            import tracklist
+            block, _ = tracklist.build_block(
+                original_path, (CANVAS[0] - 80, int(CANVAS[1] * 0.66)),
+                ncols=3, log=log)
+        except ImportError:
+            log("  ⚠ Thiếu module tracklist — bỏ qua giữ tracklist.")
+
+    has_subject = subject is not None and 0.04 <= cov <= 0.92
+    if block is not None:
+        result = _layout_tracklist(original, clean, fill, bg_style, subject, cov, block)
+    elif has_subject:
         log(f"  Tách được chủ thể ({cov*100:.0f}% ảnh) — dựng nền mới.")
-        canvas = _make_bg(bg_style, original, clean).convert("RGBA")
-        subj_x = _place_subject(canvas, subject)
-        text_area_w = max(360, subj_x - 90)
-        _draw_block(canvas, clean, fill, (50, text_area_w, CANVAS[1] * 0.82))
-        canvas.convert("RGB").save(out_path, quality=92)
+        result = _layout_subject(original, clean, fill, bg_style, subject)
     else:
         log("  Không có chủ thể rõ — hậu kỳ ảnh gốc + dải tiêu đề.")
-        img = ImageOps.fit(original, CANVAS, Image.LANCZOS)
-        img = ImageOps.autocontrast(img, cutoff=1)
-        img = ImageEnhance.Color(img).enhance(1.18)
-        img = ImageEnhance.Contrast(img).enhance(1.1).convert("RGBA")
-        img.alpha_composite(_bottom_shade())
-        img = img.convert("RGB")
-        draw = ImageDraw.Draw(img)
-        font, lines, line_h, size = _fit_text(
-            draw, clean, CANVAS[0] - 100, CANVAS[1] * 0.36, max_size=96)
-        _draw_block(img, clean, fill,
-                    (50, CANVAS[0] - 100, CANVAS[1] * 0.36),
-                    anchor_top=CANVAS[1] - line_h * len(lines) - 48)
-        img.save(out_path, quality=92)
+        result = _layout_postprocess(original, clean, fill)
 
+    if effects:
+        try:
+            import effects as _fx
+            result = _fx.apply_effects(result, effects, log=log)
+        except ImportError:
+            log("  ⚠ Thiếu module effects.")
+
+    result.save(out_path, quality=92)
     log(f"  🖼  Đã tạo thumbnail mới: {os.path.basename(out_path)}")
     return out_path
