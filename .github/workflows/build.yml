@@ -46,6 +46,7 @@ jobs:
             --collect-all PIL `
             --collect-all rembg `
             --collect-all onnxruntime `
+            --collect-all cv2 `
             main.py
 
       - name: Upload artifact

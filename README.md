@@ -70,10 +70,12 @@ python main.py
 
 1. **Tải** audio-only → MP3 192kbps + thumbnail gốc (.jpg).
 2. **Làm mới thumbnail** (nếu tích "Tạo video"):
-   - `rembg` tách chủ thể (người) khỏi nền — sạch, không dính chữ/logo cũ.
-   - Dựng nền mới theo "Kiểu nền" đã chọn (gradient tươi / blur ảnh gốc / đơn sắc),
-     tông màu đổi theo từng video để không trùng ảnh gốc.
-   - Vẽ lại tiêu đề bằng font đậm, màu tươi (tuỳ chọn ô "Màu chữ"), có viền tối.
+   - Phát hiện mặt người để cắt vùng chính, loại danh sách chữ ở 2 mép (kiểu
+     thumbnail podcast), rồi `rembg` tách chủ thể khỏi nền.
+   - Dựng nền mới theo "Kiểu nền" (Tự động / 6 gradient: Cam→Hồng, Xanh dương→Tím,
+     Xanh ngọc, Đỏ→Đen, Vàng→Cam, Xanh lá / Nền mờ từ ảnh gốc).
+   - Vẽ lại tiêu đề bằng font đậm, có viền tối, **chọn màu chữ** từ danh sách
+     (Vàng / Trắng / Đỏ / Cam / Xanh lá / Xanh dương / Hồng / Đen).
    - Nếu ảnh không có chủ thể rõ (vd thumbnail lyric) → tự fallback: giữ ảnh gốc +
      tăng tương phản/độ tươi + dải tiêu đề.
 3. **Ghép video** ảnh tĩnh + MP3 → `.mp4` 1280×720. Tối ưu cho audio dài: encode

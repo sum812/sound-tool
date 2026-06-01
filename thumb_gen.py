@@ -27,16 +27,17 @@ from PIL import (
 CANVAS = (1280, 720)
 MODEL = "u2net_human_seg"  # tách người sạch, không dính chữ/logo gốc
 
-# Bộ màu gradient tươi, bắt mắt. Chọn theo hash tiêu đề -> mỗi video một tông
-# khác nhau (giúp "lách thuật toán" / không trùng ảnh gốc).
-PALETTES = [
-    ((255, 81, 47), (221, 36, 118)),    # cam -> hồng
-    ((33, 147, 176), (109, 213, 237)),  # xanh ngọc
-    ((131, 58, 180), (220, 36, 60)),    # tím -> đỏ
-    ((0, 176, 155), (150, 201, 61)),    # xanh lá
-    ((247, 151, 30), (255, 210, 0)),    # vàng cam
-    ((20, 30, 48), (54, 137, 175)),     # xanh slate
-]
+# Các kiểu nền gradient (key -> cặp màu c1,c2). UI cho chọn theo tên.
+GRADIENTS = {
+    "grad_orange_pink": ((255, 81, 47), (221, 36, 118)),   # cam -> hồng
+    "grad_blue_purple": ((36, 52, 190), (150, 40, 165)),   # xanh dương -> tím
+    "grad_teal":        ((0, 176, 155), (90, 210, 225)),   # xanh ngọc
+    "grad_red_black":   ((200, 22, 34), (22, 22, 26)),     # đỏ -> đen (drama)
+    "grad_gold":        ((247, 151, 30), (255, 210, 0)),   # vàng -> cam
+    "grad_green":       ((0, 158, 76), (130, 200, 46)),    # xanh lá
+}
+# Khi chọn "tự động": đổi tông theo hash tiêu đề -> mỗi video một màu.
+PALETTES = list(GRADIENTS.values())
 
 _session = None
 
@@ -108,10 +109,69 @@ def _get_session():
     return _session
 
 
+def _face_crop(img_rgb):
+    """Cắt ảnh quanh vùng MẶT NGƯỜI để loại danh sách chữ ở 2 mép (kiểu thumbnail
+    podcast). Không thấy mặt -> trả None (giữ nguyên ảnh).
+    """
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return None
+    try:
+        clf = cv2.CascadeClassifier(
+            cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+        gray = cv2.cvtColor(np.array(img_rgb), cv2.COLOR_RGB2GRAY)
+        faces = clf.detectMultiScale(gray, 1.1, 6, minSize=(60, 60))
+    except Exception:  # noqa: BLE001
+        return None
+    if len(faces) == 0:
+        return None
+    W, H = img_rgb.size
+    fw = max(w for (_, _, w, _) in faces)
+    x1 = min(x for (x, _, _, _) in faces) - int(0.35 * fw)
+    x2 = max(x + w for (x, _, w, _) in faces) + int(0.35 * fw)
+    y1 = min(y for (_, y, _, _) in faces) - int(0.7 * fw)
+    return (max(0, x1), max(0, y1), min(W, x2), H)  # xuống hết đáy để lấy thân
+
+
 def _cut_subject(img_rgb):
     """Trả ảnh RGBA chỉ còn chủ thể (nền trong suốt)."""
     from rembg import remove
     return remove(img_rgb.convert("RGBA"), session=_get_session())
+
+
+def _clean_subject_mask(rgba):
+    """Giữ các mảng chủ thể LỚN (người), bỏ mảng nhỏ rời rạc (chữ/logo bị dính).
+
+    rembg đôi khi giữ lại vùng chữ sáng nằm sát người -> lọc bằng connected
+    components: chỉ giữ những vùng đủ lớn so với vùng lớn nhất.
+    """
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return rgba
+    arr = np.array(rgba)
+    alpha = arr[..., 3]
+    # Chữ/logo bị dính thường MỜ (alpha ~40-128), còn người thì ĐẶC (alpha>128).
+    # -> Tìm vùng đặc (>=200) làm "lõi", chỉ giữ các lõi LỚN (người), rồi giãn nhẹ
+    # để lấy lại viền mềm. Vùng chữ mờ không nằm trong lõi nên bị loại.
+    solid = (alpha >= 200).astype("uint8")
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(solid, connectivity=8)
+    if n <= 1:
+        return rgba
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    floor = max(0.12 * int(areas.max()), 0.004 * alpha.size)
+    keep = [i + 1 for i, a in enumerate(areas) if a >= floor]
+    if not keep:
+        return rgba
+    core = np.isin(labels, keep).astype("uint8")
+    # Giãn lõi để phủ phần viền bán trong suốt của người (không chạm tới chữ ở xa).
+    core = cv2.dilate(core, np.ones((9, 9), "uint8"), iterations=2)
+    final_mask = (core > 0) & (alpha > 20)
+    arr[..., 3] = np.where(final_mask, alpha, 0).astype("uint8")
+    return Image.fromarray(arr, "RGBA")
 
 
 def _coverage(rgba):
@@ -137,9 +197,10 @@ def _make_bg(style, original_rgb, title):
         bg = bg.filter(ImageFilter.GaussianBlur(30))
         bg = ImageEnhance.Brightness(bg).enhance(0.62)
         return ImageEnhance.Color(bg).enhance(1.25)
-    c1, c2 = _palette_for(title)
-    if style == "solid":
-        return Image.new("RGB", CANVAS, c2)
+    if style in GRADIENTS:
+        c1, c2 = GRADIENTS[style]
+    else:  # 'grad_auto' hoặc không rõ -> đổi tông theo tiêu đề
+        c1, c2 = _palette_for(title)
     return _gradient(CANVAS, c1, c2)
 
 
@@ -245,7 +306,10 @@ def regenerate(original_path, out_path, title="", bg_style="gradient",
     original = Image.open(original_path).convert("RGB")
 
     try:
-        subject = _cut_subject(original)
+        crop = _face_crop(original)              # loại danh sách chữ 2 mép
+        src = original.crop(crop) if crop else original
+        subject = _cut_subject(src)
+        subject = _clean_subject_mask(subject)   # bỏ chữ/logo nhỏ còn dính
         cov = _coverage(subject)
     except Exception as ex:  # noqa: BLE001
         log(f"  ⚠ Tách nền lỗi ({ex}) — dùng chế độ hậu kỳ ảnh gốc.")

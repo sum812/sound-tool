@@ -31,9 +31,24 @@ COUNT_OPTIONS = [
     ("Toàn bộ", 0),
 ]
 BG_OPTIONS = [
-    ("Gradient tươi", "gradient"),
+    ("Tự động (đổi theo video)", "grad_auto"),
+    ("Gradient: Cam → Hồng", "grad_orange_pink"),
+    ("Gradient: Xanh dương → Tím", "grad_blue_purple"),
+    ("Gradient: Xanh ngọc", "grad_teal"),
+    ("Gradient: Đỏ → Đen (drama)", "grad_red_black"),
+    ("Gradient: Vàng → Cam", "grad_gold"),
+    ("Gradient: Xanh lá", "grad_green"),
     ("Nền mờ từ ảnh gốc", "blur"),
-    ("Màu đơn sắc", "solid"),
+]
+COLOR_OPTIONS = [
+    ("Vàng", "#FFD400"),
+    ("Trắng", "#FFFFFF"),
+    ("Đỏ", "#FF2D2D"),
+    ("Cam", "#FF7A00"),
+    ("Xanh lá nõn", "#00E676"),
+    ("Xanh dương", "#29B6FF"),
+    ("Hồng", "#FF4FA3"),
+    ("Đen", "#111111"),
 ]
 
 
@@ -93,10 +108,10 @@ class MainWindow(QMainWindow):
         style_row.addWidget(self.bg_combo)
         style_row.addSpacing(16)
         style_row.addWidget(QLabel("Màu chữ:"))
-        self.color_input = QLineEdit()
-        self.color_input.setPlaceholderText("#FFD400 (tuỳ chọn)")
-        self.color_input.setMaximumWidth(120)
-        style_row.addWidget(self.color_input)
+        self.color_combo = QComboBox()
+        for label, _ in COLOR_OPTIONS:
+            self.color_combo.addItem(label)
+        style_row.addWidget(self.color_combo)
         style_row.addStretch(1)
         root.addLayout(style_row)
 
@@ -146,7 +161,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ #
     def _on_video_toggled(self, checked):
         self.bg_combo.setEnabled(checked)
-        self.color_input.setEnabled(checked)
+        self.color_combo.setEnabled(checked)
 
     def choose_dir(self):
         path = QFileDialog.getExistingDirectory(self, "Chọn thư mục lưu", self.out_dir)
@@ -180,13 +195,14 @@ class MainWindow(QMainWindow):
 
         make_video = self.video_check.isChecked()
         bg_style = BG_OPTIONS[self.bg_combo.currentIndex()][1]
+        text_color = COLOR_OPTIONS[self.color_combo.currentIndex()][1]
 
         self.worker = DownloadWorker(
             url, sort_mode, count, self.out_dir,
             download_thumbnail=self.thumb_check.isChecked(),
             make_video=make_video,
             bg_style=bg_style,
-            text_color=self.color_input.text().strip(),
+            text_color=text_color,
         )
         self.worker.log.connect(self.append_log)
         self.worker.progress.connect(self.set_progress)
@@ -213,7 +229,7 @@ class MainWindow(QMainWindow):
         self.thumb_check.setEnabled(not running)
         self.video_check.setEnabled(not running)
         if running:
-            for w in (self.bg_combo, self.color_input):
+            for w in (self.bg_combo, self.color_combo):
                 w.setEnabled(False)
         else:
             self._on_video_toggled(self.video_check.isChecked())
