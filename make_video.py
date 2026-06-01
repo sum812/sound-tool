@@ -7,6 +7,25 @@ def _ffmpeg(ffmpeg_dir, name="ffmpeg"):
     return os.path.join(ffmpeg_dir, name) if ffmpeg_dir else name
 
 
+def _spawn_kwargs():
+    """Ẩn cửa sổ console của ffmpeg khi app GUI chạy trên Windows."""
+    if os.name != "nt":
+        return {}
+    kwargs = {}
+    create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if create_no_window:
+        kwargs["creationflags"] = create_no_window
+    startupinfo_cls = getattr(subprocess, "STARTUPINFO", None)
+    startf_flag = getattr(subprocess, "STARTF_USESHOWWINDOW", 0)
+    sw_hide = getattr(subprocess, "SW_HIDE", 0)
+    if startupinfo_cls is not None and startf_flag:
+        info = startupinfo_cls()
+        info.dwFlags |= startf_flag
+        info.wShowWindow = sw_hide
+        kwargs["startupinfo"] = info
+    return kwargs
+
+
 def _looks_like_clean_stop(returncode, stderr, out_path):
     """Một số build ffmpeg trên Windows trả mã thoát lạ khi `-shortest` kết thúc.
 
@@ -68,7 +87,9 @@ def make_video(image_path, audio_path, out_path, ffmpeg_dir=None,
         out_path,
     ]
     log("  Đang ghép ảnh + audio thành video...")
-    res = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    res = subprocess.run(
+        cmd, check=False, capture_output=True, text=True, **_spawn_kwargs()
+    )
     err = (res.stderr or "").strip()
     if _looks_like_clean_stop(res.returncode, err, out_path):
         if res.returncode != 0:

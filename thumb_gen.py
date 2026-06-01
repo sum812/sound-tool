@@ -14,6 +14,7 @@ import hashlib
 import os
 import re
 import sys
+from contextlib import contextmanager
 
 from PIL import (
     Image,
@@ -76,6 +77,28 @@ def _ensure_pymatting_metadata():
 
     importlib_metadata.version = _version
     importlib_metadata._soundtool_pymatting_shim = True
+
+
+@contextmanager
+def _silent_pooch_progress():
+    """rembg tải model qua pooch+tqdm; app GUI Windows không có stderr hợp lệ."""
+    try:
+        import pooch
+    except ImportError:
+        yield
+        return
+
+    original_retrieve = pooch.retrieve
+
+    def _retrieve(*args, **kwargs):
+        kwargs["progressbar"] = False
+        return original_retrieve(*args, **kwargs)
+
+    pooch.retrieve = _retrieve
+    try:
+        yield
+    finally:
+        pooch.retrieve = original_retrieve
 
 
 def _base_dir():
@@ -141,7 +164,8 @@ def _get_session():
     if _session is None:
         _ensure_pymatting_metadata()
         from rembg import new_session
-        _session = new_session(MODEL)
+        with _silent_pooch_progress():
+            _session = new_session(MODEL)
     return _session
 
 
