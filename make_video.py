@@ -7,6 +7,25 @@ def _ffmpeg(ffmpeg_dir, name="ffmpeg"):
     return os.path.join(ffmpeg_dir, name) if ffmpeg_dir else name
 
 
+def _looks_like_clean_stop(returncode, stderr, out_path):
+    """Một số build ffmpeg trên Windows trả mã thoát lạ khi `-shortest` kết thúc.
+
+    Nếu stderr ghi rõ "Exiting normally, received signal 15" và file đầu ra đã
+    được đóng xong, coi đây là thành công để không báo lỗi giả.
+    """
+    if returncode == 0:
+        return True
+    if not (out_path and os.path.exists(out_path)):
+        return False
+    try:
+        if os.path.getsize(out_path) <= 0:
+            return False
+    except OSError:
+        return False
+    msg = (stderr or "").lower()
+    return "exiting normally, received signal 15" in msg
+
+
 def make_video(image_path, audio_path, out_path, ffmpeg_dir=None,
                size="1280x720", log=print):
     """Tạo video MP4 từ 1 ảnh tĩnh + nhạc/lời nói.
@@ -38,6 +57,7 @@ def make_video(image_path, audio_path, out_path, ffmpeg_dir=None,
     #   (mp3-in-mp4 hợp lệ; YouTube tự re-encode khi upload.)
     cmd = [
         ff, "-y",
+        "-nostdin",
         "-loop", "1", "-framerate", "2", "-i", image_path,
         "-i", audio_path,
         "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage",
@@ -47,12 +67,17 @@ def make_video(image_path, audio_path, out_path, ffmpeg_dir=None,
         "-shortest", "-movflags", "+faststart",
         out_path,
     ]
-    try:
-        log("  Đang ghép ảnh + audio thành video...")
-        subprocess.run(cmd, check=True, capture_output=True)
+    log("  Đang ghép ảnh + audio thành video...")
+    res = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    err = (res.stderr or "").strip()
+    if _looks_like_clean_stop(res.returncode, err, out_path):
+        if res.returncode != 0:
+            log("  ⚠ ffmpeg kết thúc kiểu signal 15 nhưng video đã xuất xong; vẫn dùng file tạo được.")
         log(f"  🎬 Đã xuất video: {os.path.basename(out_path)}")
         return out_path
-    except subprocess.CalledProcessError as ex:
-        err = (ex.stderr or b"").decode("utf-8", "ignore")[-500:]
-        log(f"  ⚠ Lỗi ffmpeg khi ghép video: {err}")
-        return None
+    if err:
+        err = "\n".join(err.splitlines()[-8:])
+    else:
+        err = f"ffmpeg exited with code {res.returncode}"
+    log(f"  ⚠ Lỗi ffmpeg khi ghép video: {err}")
+    return None

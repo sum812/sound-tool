@@ -43,6 +43,41 @@ _session = None
 
 
 # --------------------------------------------------------------------------- #
+def _ensure_pymatting_metadata():
+    """PyInstaller có thể bỏ sót dist-info của pymatting trong bản .exe Windows.
+
+    `pymatting` chỉ đọc version từ metadata để gán `__version__`; nếu metadata
+    bị thiếu thì rembg import sẽ nổ dù code chạy bình thường. Shim này chỉ can
+    thiệp khi đúng lỗi đó xảy ra.
+    """
+    try:
+        import importlib.metadata as importlib_metadata
+    except ImportError:
+        return
+    try:
+        importlib_metadata.version("pymatting")
+        return
+    except importlib_metadata.PackageNotFoundError:
+        pass
+    except Exception:  # noqa: BLE001
+        return
+    if getattr(importlib_metadata, "_soundtool_pymatting_shim", False):
+        return
+
+    original_version = importlib_metadata.version
+
+    def _version(name):
+        if name == "pymatting":
+            try:
+                return original_version(name)
+            except importlib_metadata.PackageNotFoundError:
+                return "0"
+        return original_version(name)
+
+    importlib_metadata.version = _version
+    importlib_metadata._soundtool_pymatting_shim = True
+
+
 def _base_dir():
     return getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 
@@ -104,6 +139,7 @@ def _palette_for(title):
 def _get_session():
     global _session
     if _session is None:
+        _ensure_pymatting_metadata()
         from rembg import new_session
         _session = new_session(MODEL)
     return _session

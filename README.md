@@ -99,7 +99,10 @@ pip install -r requirements.txt pyinstaller
 pyinstaller --onefile --windowed --name SoundTool --add-binary "ffmpeg.exe;." `
   --add-data "assets;assets" `
   --hidden-import make_video --hidden-import thumb_gen `
-  --collect-all PIL --collect-all rembg --collect-all onnxruntime main.py
+  --hidden-import tracklist --hidden-import effects `
+  --copy-metadata pymatting `
+  --collect-all PIL --collect-all rembg --collect-all onnxruntime `
+  --collect-all cv2 --collect-all rapidocr_onnxruntime main.py
 # Kết quả: dist/SoundTool.exe
 ```
 
