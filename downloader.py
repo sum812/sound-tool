@@ -58,13 +58,19 @@ class DownloadWorker(QThread):
     progress = Signal(int, int)        # (đã xong, tổng)
     finished_signal = Signal(bool, str)  # (thành công?, thông điệp)
 
-    def __init__(self, channel_url, sort_mode, count, out_dir, download_thumbnail=False):
+    def __init__(self, channel_url, sort_mode, count, out_dir,
+                 download_thumbnail=False, make_video=False,
+                 bg_style="gradient", text_color=""):
         super().__init__()
         self.channel_url = channel_url
         self.sort_mode = sort_mode    # 'newest' | 'popular' | 'oldest'
         self.count = int(count)       # 0 = toàn bộ
         self.out_dir = out_dir
-        self.download_thumbnail = download_thumbnail
+        # Tạo video cần có thumbnail -> tự bật tải thumbnail khi tạo video.
+        self.make_video = make_video
+        self.download_thumbnail = download_thumbnail or make_video
+        self.bg_style = bg_style      # 'gradient' | 'blur' | 'solid'
+        self.text_color = (text_color or "").strip()
         self._cancel = False
         self._last_pct = -1
 
@@ -262,13 +268,67 @@ class DownloadWorker(QThread):
         self._last_pct = -1
         try:
             with YoutubeDL(opts) as ydl:
-                ydl.download([vid])
+                info = ydl.extract_info(vid, download=True)
+            if self.make_video and not self._cancel:
+                self._make_video(info)
             return True
         except Exception as ex:  # noqa: BLE001
             if self._cancel:
                 return False
             self.log.emit(f"  Lỗi khi tải: {ex}")
             return False
+
+    def _make_video(self, info):
+        """Sau khi tải: làm mới thumbnail (rembg + Pillow) rồi ghép với MP3."""
+        if not info:
+            return
+        mp3_path = None
+        for d in (info.get("requested_downloads") or []):
+            fp = d.get("filepath")
+            if fp and fp.lower().endswith(".mp3"):
+                mp3_path = fp
+                break
+        if not mp3_path or not os.path.exists(mp3_path):
+            self.log.emit("  ⚠ Không tìm thấy file MP3 — bỏ qua tạo video.")
+            return
+
+        stem = os.path.splitext(mp3_path)[0]
+        thumb = stem + ".jpg"
+        if not os.path.exists(thumb):
+            self.log.emit("  ⚠ Không tìm thấy thumbnail — bỏ qua tạo video.")
+            return
+
+        ff = get_ffmpeg_location()
+        emit = lambda m: self.log.emit(m)  # noqa: E731
+        title = info.get("title") or os.path.basename(stem)
+
+        # Ảnh nháp để trong .tmp -> tự xoá khi xong. Chỉ giữ MP3 + MP4 + ảnh bìa.
+        tmpdir = os.path.join(self.out_dir, ".tmp")
+        os.makedirs(tmpdir, exist_ok=True)
+        name = os.path.splitext(os.path.basename(mp3_path))[0]
+        final_thumb = os.path.join(tmpdir, name + "_thumb.jpg")
+
+        # --- Làm mới thumbnail: tách nền + nền mới + vẽ lại tiêu đề ---
+        try:
+            import thumb_gen
+            made = thumb_gen.regenerate(
+                thumb, final_thumb, title=title,
+                bg_style=self.bg_style, text_color=self.text_color, log=emit)
+            if not made:
+                final_thumb = thumb  # lỗi -> dùng ảnh gốc
+        except ImportError:
+            self.log.emit("  ⚠ Thiếu module thumb_gen — dùng ảnh gốc.")
+            final_thumb = thumb
+
+        # --- Ghép ảnh + MP3 thành video MP4 ---
+        try:
+            import make_video as mv
+            mv.make_video(
+                final_thumb, mp3_path, stem + ".mp4",
+                ffmpeg_dir=ff, log=emit,
+            )
+        except ImportError:
+            self.log.emit("  ⚠ Thiếu module make_video — bỏ qua tạo video.")
 
     def _hook(self, d):
         if self._cancel:

@@ -40,6 +40,12 @@ jobs:
         run: |
           pyinstaller --onefile --windowed --name SoundTool `
             --add-binary "ffmpeg.exe;." `
+            --add-data "assets;assets" `
+            --hidden-import make_video `
+            --hidden-import thumb_gen `
+            --collect-all PIL `
+            --collect-all rembg `
+            --collect-all onnxruntime `
             main.py
 
       - name: Upload artifact

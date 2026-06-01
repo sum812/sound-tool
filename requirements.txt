@@ -1,2 +1,8 @@
 yt-dlp>=2024.4.9
 PySide6>=6.6.0
+# Tạo video: làm mới thumbnail (tách nền + Pillow) + ghép với MP3
+pillow>=10.0
+numpy>=1.24
+# Tách nền chủ thể bằng rembg (chạy CPU, không cần GPU). [cpu] kéo theo onnxruntime.
+# Lần chạy đầu tự tải model u2net_human_seg (~170MB) về ~/.u2net.
+rembg[cpu]>=2.0.50

@@ -1,7 +1,6 @@
 """Giao diện PySide6 cho SoundTool."""
 import os
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -30,6 +29,11 @@ COUNT_OPTIONS = [
     ("10 video", 10),
     ("20 video", 20),
     ("Toàn bộ", 0),
+]
+BG_OPTIONS = [
+    ("Gradient tươi", "gradient"),
+    ("Nền mờ từ ảnh gốc", "blur"),
+    ("Màu đơn sắc", "solid"),
 ]
 
 
@@ -74,6 +78,30 @@ class MainWindow(QMainWindow):
         self.thumb_check = QCheckBox("Tải kèm thumbnail (ảnh bìa .jpg)")
         root.addWidget(self.thumb_check)
 
+        self.video_check = QCheckBox(
+            "Tạo video YouTube: làm mới thumbnail (tách nền + vẽ lại chữ) rồi ghép với MP3"
+        )
+        self.video_check.toggled.connect(self._on_video_toggled)
+        root.addWidget(self.video_check)
+
+        # --- Kiểu nền + màu chữ thumbnail ---
+        style_row = QHBoxLayout()
+        style_row.addWidget(QLabel("Kiểu nền:"))
+        self.bg_combo = QComboBox()
+        for label, _ in BG_OPTIONS:
+            self.bg_combo.addItem(label)
+        style_row.addWidget(self.bg_combo)
+        style_row.addSpacing(16)
+        style_row.addWidget(QLabel("Màu chữ:"))
+        self.color_input = QLineEdit()
+        self.color_input.setPlaceholderText("#FFD400 (tuỳ chọn)")
+        self.color_input.setMaximumWidth(120)
+        style_row.addWidget(self.color_input)
+        style_row.addStretch(1)
+        root.addLayout(style_row)
+
+        self._on_video_toggled(False)
+
         # --- Thư mục lưu ---
         out_row = QHBoxLayout()
         out_row.addWidget(QLabel("Lưu vào:"))
@@ -116,6 +144,10 @@ class MainWindow(QMainWindow):
         root.addWidget(self.log_view, 1)
 
     # ------------------------------------------------------------------ #
+    def _on_video_toggled(self, checked):
+        self.bg_combo.setEnabled(checked)
+        self.color_input.setEnabled(checked)
+
     def choose_dir(self):
         path = QFileDialog.getExistingDirectory(self, "Chọn thư mục lưu", self.out_dir)
         if path:
@@ -146,9 +178,15 @@ class MainWindow(QMainWindow):
         self.progress.setValue(0)
         self._set_running(True)
 
+        make_video = self.video_check.isChecked()
+        bg_style = BG_OPTIONS[self.bg_combo.currentIndex()][1]
+
         self.worker = DownloadWorker(
             url, sort_mode, count, self.out_dir,
             download_thumbnail=self.thumb_check.isChecked(),
+            make_video=make_video,
+            bg_style=bg_style,
+            text_color=self.color_input.text().strip(),
         )
         self.worker.log.connect(self.append_log)
         self.worker.progress.connect(self.set_progress)
@@ -173,3 +211,9 @@ class MainWindow(QMainWindow):
         self.count_combo.setEnabled(not running)
         self.browse_btn.setEnabled(not running)
         self.thumb_check.setEnabled(not running)
+        self.video_check.setEnabled(not running)
+        if running:
+            for w in (self.bg_combo, self.color_input):
+                w.setEnabled(False)
+        else:
+            self._on_video_toggled(self.video_check.isChecked())

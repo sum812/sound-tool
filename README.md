@@ -1,6 +1,8 @@
 # SoundTool
 
-Tool GUI đơn giản để tải **audio (MP3)** từ các video của một kênh YouTube.
+Tool GUI đơn giản để tải **audio (MP3)** từ các video của một kênh YouTube, kèm
+tuỳ chọn **tạo video YouTube**: tự động làm mới thumbnail (tách nền + nền mới +
+vẽ lại tiêu đề) rồi ghép với MP3 thành video `.mp4`.
 
 Nhập URL kênh (ví dụ `https://www.youtube.com/@channelABC`), chọn cách sắp xếp
 và số lượng, tool sẽ tải audio của các video tương ứng.
@@ -10,49 +12,101 @@ và số lượng, tool sẽ tải audio của các video tương ứng.
 - Tải audio theo **Mới nhất / Phổ biến (nhiều view) / Cũ nhất**
 - Số lượng: **5 / 10 / 20 / Toàn bộ**
 - Thanh tiến trình + vùng log realtime
-- Xuất ra **MP3 192kbps**
+- Xuất ra **MP3 192kbps** (ưu tiên tải luồng audio-only, không tải cả video)
+- Tải kèm **thumbnail** (ảnh bìa .jpg)
+- Bỏ qua livestream đang phát
+- **Tạo video YouTube**: làm mới thumbnail bằng **rembg + Pillow** (chạy CPU,
+  **không cần GPU**, không cần ComfyUI/API key) — tách chủ thể khỏi nền, đặt lên
+  nền mới (gradient/blur/đơn sắc), vẽ lại tiêu đề màu tươi cỡ chuẩn 1280×720, rồi
+  ghép với MP3 thành `.mp4`. Mỗi thumbnail chỉ mất ~0.2 giây.
 - Chạy trên **Windows** và **Linux (Ubuntu)**
+
+---
 
 ## Cách dùng nhanh (Windows)
 
-Tải file `SoundTool.exe` ở mục [Releases](../../releases) về và chạy trực tiếp —
-**không cần cài Python hay ffmpeg** (ffmpeg đã được nhúng sẵn trong file exe).
+Tải `SoundTool.exe` ở mục [Releases](../../releases) về và chạy trực tiếp —
+**không cần cài Python hay ffmpeg** (ffmpeg đã nhúng sẵn trong exe). Lần đầu bật
+tính năng tạo video, tool sẽ tự tải model tách nền (~170MB) về máy.
 
 ## Chạy từ mã nguồn (Linux / Windows / macOS)
 
 Yêu cầu: **Python 3.9+** và **ffmpeg**.
 
-```bash
-# 1. Cài ffmpeg
-#    Ubuntu:  sudo apt install ffmpeg
-#    Windows: tải tại https://www.gyan.dev/ffmpeg/builds/ rồi thêm vào PATH
-#    macOS:   brew install ffmpeg
+### Ubuntu
 
-# 2. Cài thư viện Python
+```bash
+sudo apt update
+sudo apt install -y python3 python3-venv python3-pip ffmpeg
+
+cd sound-tool
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 
-# 3. Chạy
 python main.py
 ```
+
+### Windows (từ mã nguồn)
+
+```powershell
+# 1. Cài Python 3.9+ từ https://www.python.org  (tích "Add to PATH")
+# 2. Cài ffmpeg: tải tại https://www.gyan.dev/ffmpeg/builds/ rồi thêm bin\ vào PATH
+
+cd sound-tool
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+
+python main.py
+```
+
+> Lần đầu dùng tính năng "Tạo video", `rembg` sẽ tự tải model `u2net_human_seg`
+> (~170MB) về thư mục `~/.u2net`. Cần mạng cho lần đầu, sau đó chạy offline.
+
+---
+
+## Tạo video hoạt động thế nào
+
+1. **Tải** audio-only → MP3 192kbps + thumbnail gốc (.jpg).
+2. **Làm mới thumbnail** (nếu tích "Tạo video"):
+   - `rembg` tách chủ thể (người) khỏi nền — sạch, không dính chữ/logo cũ.
+   - Dựng nền mới theo "Kiểu nền" đã chọn (gradient tươi / blur ảnh gốc / đơn sắc),
+     tông màu đổi theo từng video để không trùng ảnh gốc.
+   - Vẽ lại tiêu đề bằng font đậm, màu tươi (tuỳ chọn ô "Màu chữ"), có viền tối.
+   - Nếu ảnh không có chủ thể rõ (vd thumbnail lyric) → tự fallback: giữ ảnh gốc +
+     tăng tương phản/độ tươi + dải tiêu đề.
+3. **Ghép video** ảnh tĩnh + MP3 → `.mp4` 1280×720. Tối ưu cho audio dài: encode
+   ở fps thấp + **copy thẳng MP3** (không re-encode) → nhanh kể cả video 2 tiếng.
+
+---
 
 ## Build file exe trên máy Windows (tùy chọn)
 
 ```powershell
 pip install -r requirements.txt pyinstaller
-pyinstaller --onefile --windowed --name SoundTool --add-binary "ffmpeg.exe;." main.py
+pyinstaller --onefile --windowed --name SoundTool --add-binary "ffmpeg.exe;." `
+  --add-data "assets;assets" `
+  --hidden-import make_video --hidden-import thumb_gen `
+  --collect-all PIL --collect-all rembg --collect-all onnxruntime main.py
 # Kết quả: dist/SoundTool.exe
 ```
 
 > File `.exe` chính thức được build tự động bằng **GitHub Actions** mỗi khi push
-> một tag dạng `v*` (ví dụ `v1.0.0`), xem `.github/workflows/build.yml`.
+> một tag dạng `v*` (ví dụ `v1.1.0`), xem `.github/workflows/build.yml`.
+
+---
 
 ## Cấu trúc
 
 ```
 sound-tool/
-├── main.py          # Khởi động app
-├── ui.py            # Giao diện PySide6
-├── downloader.py    # Worker QThread bọc yt-dlp
+├── main.py           # Khởi động app
+├── ui.py             # Giao diện PySide6
+├── downloader.py     # Worker QThread: yt-dlp + điều phối tạo video
+├── thumb_gen.py      # Làm mới thumbnail: rembg (tách nền) + Pillow (nền + chữ)
+├── make_video.py     # Ghép ảnh tĩnh + MP3 thành MP4 (ffmpeg)
+├── assets/font.ttf   # Font đậm (DejaVu Sans) để vẽ tiêu đề, hỗ trợ tiếng Việt
 ├── requirements.txt
 └── .github/workflows/build.yml   # CI build exe + release
 ```

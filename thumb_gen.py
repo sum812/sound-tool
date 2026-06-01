@@ -1,0 +1,262 @@
+"""Làm mới thumbnail KHÔNG cần AI diffusion (ComfyUI/FLUX).
+
+Quy trình:
+  1. Tách chủ thể (người/vật nổi bật) khỏi nền bằng rembg (model nhẹ, chạy CPU).
+  2. Nếu có chủ thể rõ -> đặt lên NỀN MỚI (gradient/blur/đơn sắc) + viền/đổ bóng,
+     rồi VẼ LẠI tiêu đề bằng font đậm, màu tươi, có viền tối -> dễ đọc.
+  3. Nếu không có chủ thể rõ (vd thumbnail lyric) -> fallback: giữ ảnh gốc, tăng
+     tương phản/độ tươi + phủ tối nhẹ + vẽ dải tiêu đề.
+  4. Luôn xuất 1280x720 (chuẩn YouTube 16:9).
+
+Chỉ phụ thuộc: rembg (+onnxruntime CPU), Pillow, numpy. KHÔNG cần GPU.
+"""
+import hashlib
+import os
+import re
+import sys
+
+from PIL import (
+    Image,
+    ImageDraw,
+    ImageEnhance,
+    ImageFilter,
+    ImageFont,
+    ImageOps,
+)
+
+CANVAS = (1280, 720)
+MODEL = "u2net_human_seg"  # tách người sạch, không dính chữ/logo gốc
+
+# Bộ màu gradient tươi, bắt mắt. Chọn theo hash tiêu đề -> mỗi video một tông
+# khác nhau (giúp "lách thuật toán" / không trùng ảnh gốc).
+PALETTES = [
+    ((255, 81, 47), (221, 36, 118)),    # cam -> hồng
+    ((33, 147, 176), (109, 213, 237)),  # xanh ngọc
+    ((131, 58, 180), (220, 36, 60)),    # tím -> đỏ
+    ((0, 176, 155), (150, 201, 61)),    # xanh lá
+    ((247, 151, 30), (255, 210, 0)),    # vàng cam
+    ((20, 30, 48), (54, 137, 175)),     # xanh slate
+]
+
+_session = None
+
+
+# --------------------------------------------------------------------------- #
+def _base_dir():
+    return getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+
+
+def _font(size):
+    candidates = [
+        os.path.join(_base_dir(), "assets", "font.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "C:\\Windows\\Fonts\\arialbd.ttf",
+        "C:\\Windows\\Fonts\\segoeuib.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    ]
+    for p in candidates:
+        try:
+            if os.path.exists(p):
+                return ImageFont.truetype(p, size)
+        except Exception:  # noqa: BLE001
+            continue
+    return ImageFont.load_default()
+
+
+def _hex_rgb(value, default):
+    s = (value or "").strip().lstrip("#")
+    if len(s) == 6:
+        try:
+            return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))
+        except ValueError:
+            pass
+    return default
+
+
+_EMOJI = re.compile(
+    "[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF"
+    "⬀-⯿←-⇿✀-➿️‍]"
+)
+
+
+def _clean_title(text):
+    text = _EMOJI.sub("", text or "")
+    # Bỏ phần tên kênh phía sau dấu "|" (vd "Tiêu đề | The Soul Mirror").
+    if "|" in text:
+        text = text.split("|", 1)[0]
+    text = re.sub(r"\s+", " ", text).strip(" |-–—·•")
+    return text
+
+
+def _palette_for(title):
+    h = int(hashlib.md5((title or "x").encode("utf-8")).hexdigest(), 16)
+    return PALETTES[h % len(PALETTES)]
+
+
+# --------------------------------------------------------------------------- #
+def _get_session():
+    global _session
+    if _session is None:
+        from rembg import new_session
+        _session = new_session(MODEL)
+    return _session
+
+
+def _cut_subject(img_rgb):
+    """Trả ảnh RGBA chỉ còn chủ thể (nền trong suốt)."""
+    from rembg import remove
+    return remove(img_rgb.convert("RGBA"), session=_get_session())
+
+
+def _coverage(rgba):
+    import numpy as np
+    alpha = np.asarray(rgba.split()[-1])
+    return float((alpha > 128).mean())
+
+
+# --------------------------------------------------------------------------- #
+def _gradient(size, c1, c2):
+    import numpy as np
+    w, h = size
+    t = (np.linspace(0, 1, w)[None, :] * 0.5 + np.linspace(0, 1, h)[:, None] * 0.5)
+    arr = np.empty((h, w, 3), np.uint8)
+    for i in range(3):
+        arr[..., i] = (c1[i] + (c2[i] - c1[i]) * t).astype(np.uint8)
+    return Image.fromarray(arr, "RGB")
+
+
+def _make_bg(style, original_rgb, title):
+    if style == "blur":
+        bg = ImageOps.fit(original_rgb, CANVAS, Image.LANCZOS)
+        bg = bg.filter(ImageFilter.GaussianBlur(30))
+        bg = ImageEnhance.Brightness(bg).enhance(0.62)
+        return ImageEnhance.Color(bg).enhance(1.25)
+    c1, c2 = _palette_for(title)
+    if style == "solid":
+        return Image.new("RGB", CANVAS, c2)
+    return _gradient(CANVAS, c1, c2)
+
+
+def _bottom_shade():
+    import numpy as np
+    w, h = CANVAS
+    a = np.clip((np.linspace(0, 1, h) - 0.35) / 0.65, 0, 1)[:, None] * 200
+    arr = np.zeros((h, w, 4), np.uint8)
+    arr[..., 3] = np.repeat(a.astype(np.uint8), w, axis=1)
+    return Image.fromarray(arr, "RGBA")
+
+
+# --------------------------------------------------------------------------- #
+def _wrap(draw, text, font, max_w):
+    words = text.split()
+    lines, cur = [], ""
+    for w in words:
+        test = (cur + " " + w).strip()
+        if not cur or draw.textlength(test, font=font) <= max_w:
+            cur = test
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def _fit_text(draw, text, max_w, max_h, max_size=120, min_size=38):
+    for size in range(max_size, min_size - 1, -6):
+        font = _font(size)
+        lines = _wrap(draw, text, font, max_w)
+        line_h = size * 1.18
+        if line_h * len(lines) <= max_h and all(
+            draw.textlength(ln, font=font) <= max_w for ln in lines
+        ):
+            return font, lines, line_h, size
+    font = _font(min_size)
+    return font, _wrap(draw, text, font, max_w), min_size * 1.18, min_size
+
+
+def _draw_block(img, text, fill, area, anchor_top=None):
+    """Vẽ tiêu đề (nhiều dòng, có viền tối) trong vùng area=(x,w,max_h)."""
+    if not text:
+        return
+    draw = ImageDraw.Draw(img)
+    x, area_w, max_h = area
+    font, lines, line_h, size = _fit_text(draw, text, area_w, max_h)
+    total = line_h * len(lines)
+    y = anchor_top if anchor_top is not None else (CANVAS[1] - total) / 2
+    stroke = max(2, size // 11)
+    for ln in lines:
+        draw.text((x, y), ln, font=font, fill=fill,
+                  stroke_width=stroke, stroke_fill=(12, 12, 12))
+        y += line_h
+
+
+def _place_subject(canvas, subject_rgba):
+    """Đặt chủ thể bên phải canvas, có đổ bóng. Trả về x trái của chủ thể."""
+    bbox = subject_rgba.getbbox()
+    if bbox:
+        subject_rgba = subject_rgba.crop(bbox)
+    target_h = int(CANVAS[1] * 0.98)
+    ratio = target_h / subject_rgba.height
+    subj = subject_rgba.resize(
+        (max(1, int(subject_rgba.width * ratio)), target_h), Image.LANCZOS
+    )
+    x = CANVAS[0] - subj.width
+    y = CANVAS[1] - target_h
+
+    alpha = subj.split()[-1]
+    shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    blob = Image.new("RGBA", subj.size, (0, 0, 0, 0))
+    blob.putalpha(alpha.point(lambda a: int(a * 0.55)))
+    shadow.paste(blob, (x + 14, y + 10), blob)
+    shadow = shadow.filter(ImageFilter.GaussianBlur(14))
+    canvas.alpha_composite(shadow)
+    canvas.alpha_composite(subj.convert("RGBA"), (x, y))
+    return x
+
+
+# --------------------------------------------------------------------------- #
+def regenerate(original_path, out_path, title="", bg_style="gradient",
+               text_color="", log=print):
+    """Làm mới thumbnail -> lưu ra out_path (1280x720 .jpg). Trả out_path/None."""
+    if not (original_path and os.path.exists(original_path)):
+        log("  ⚠ Không có ảnh gốc để làm thumbnail.")
+        return None
+
+    fill = _hex_rgb(text_color, (255, 215, 0))  # vàng tươi mặc định
+    clean = _clean_title(title)
+    original = Image.open(original_path).convert("RGB")
+
+    try:
+        subject = _cut_subject(original)
+        cov = _coverage(subject)
+    except Exception as ex:  # noqa: BLE001
+        log(f"  ⚠ Tách nền lỗi ({ex}) — dùng chế độ hậu kỳ ảnh gốc.")
+        subject, cov = None, 0.0
+
+    # Có chủ thể rõ ràng (không quá nhỏ, không phủ kín cả ảnh).
+    if subject is not None and 0.04 <= cov <= 0.92:
+        log(f"  Tách được chủ thể ({cov*100:.0f}% ảnh) — dựng nền mới.")
+        canvas = _make_bg(bg_style, original, clean).convert("RGBA")
+        subj_x = _place_subject(canvas, subject)
+        text_area_w = max(360, subj_x - 90)
+        _draw_block(canvas, clean, fill, (50, text_area_w, CANVAS[1] * 0.82))
+        canvas.convert("RGB").save(out_path, quality=92)
+    else:
+        log("  Không có chủ thể rõ — hậu kỳ ảnh gốc + dải tiêu đề.")
+        img = ImageOps.fit(original, CANVAS, Image.LANCZOS)
+        img = ImageOps.autocontrast(img, cutoff=1)
+        img = ImageEnhance.Color(img).enhance(1.18)
+        img = ImageEnhance.Contrast(img).enhance(1.1).convert("RGBA")
+        img.alpha_composite(_bottom_shade())
+        img = img.convert("RGB")
+        draw = ImageDraw.Draw(img)
+        font, lines, line_h, size = _fit_text(
+            draw, clean, CANVAS[0] - 100, CANVAS[1] * 0.36, max_size=96)
+        _draw_block(img, clean, fill,
+                    (50, CANVAS[0] - 100, CANVAS[1] * 0.36),
+                    anchor_top=CANVAS[1] - line_h * len(lines) - 48)
+        img.save(out_path, quality=92)
+
+    log(f"  🖼  Đã tạo thumbnail mới: {os.path.basename(out_path)}")
+    return out_path
