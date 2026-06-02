@@ -46,6 +46,7 @@ jobs:
             --hidden-import tracklist `
             --hidden-import effects `
             --hidden-import audio_mix `
+            --hidden-import procutil `
             --copy-metadata pymatting `
             --collect-all PIL `
             --collect-all rembg `

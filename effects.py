@@ -8,6 +8,7 @@ import os
 import random
 import subprocess
 
+import procutil
 from PIL import Image, ImageDraw, ImageFilter
 
 EFFECTS = ("snow", "sakura", "leaves", "bokeh")
@@ -158,7 +159,8 @@ def make_overlay_clip(names, out_path, ffmpeg_dir=None, size=(1280, 720),
            "-i", os.path.join(tmpdir, "f%04d.png"),
            "-c:v", "qtrle", "-pix_fmt", "argb", out_path]
     try:
-        subprocess.run(cmd, check=True, capture_output=True)
+        subprocess.run(cmd, check=True, capture_output=True,
+                       **procutil.spawn_kwargs())
         log(f"  ❄ Tạo overlay hiệu ứng: {', '.join(EFFECT_LABELS[n] for n in names)}")
         return out_path
     except subprocess.CalledProcessError as ex:

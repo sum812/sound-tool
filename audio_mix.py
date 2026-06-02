@@ -8,6 +8,8 @@ import os
 import random
 import subprocess
 
+import procutil
+
 AUDIO_EXTS = (".mp3", ".m4a", ".wav", ".flac", ".aac", ".ogg", ".opus", ".wma")
 
 
@@ -65,7 +67,8 @@ def insert_songs(main_audio, main_duration, music_dir, n_songs, out_path,
            "-filter_complex", ";".join(fc), "-map", "[out]",
            "-c:a", "libmp3lame", "-b:a", "192k", out_path]
     try:
-        subprocess.run(cmd, check=True, capture_output=True)
+        subprocess.run(cmd, check=True, capture_output=True,
+                       **procutil.spawn_kwargs())
         return out_path
     except subprocess.CalledProcessError as ex:
         err = (ex.stderr or b"").decode("utf-8", "ignore")[-400:]

@@ -1,4 +1,5 @@
 """Giao diện PySide6 cho SoundTool."""
+import datetime
 import os
 
 from PySide6.QtGui import QFont
@@ -72,6 +73,8 @@ class MainWindow(QMainWindow):
         self.resize(720, 560)
         self.worker = None
         self.out_dir = os.path.join(os.getcwd(), "downloads")
+        self._logfile = None
+        self._logpath = None
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -229,6 +232,31 @@ class MainWindow(QMainWindow):
         self.log_view.verticalScrollBar().setValue(
             self.log_view.verticalScrollBar().maximum()
         )
+        if self._logfile:
+            try:
+                self._logfile.write(text + "\n")
+                self._logfile.flush()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _open_logfile(self):
+        """Mở file log mới trong <thư mục lưu>/logs/ cho lần chạy này."""
+        try:
+            logdir = os.path.join(self.out_dir, "logs")
+            os.makedirs(logdir, exist_ok=True)
+            stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            self._logpath = os.path.join(logdir, f"log_{stamp}.txt")
+            self._logfile = open(self._logpath, "w", encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            self._logfile, self._logpath = None, None
+
+    def _close_logfile(self):
+        if self._logfile:
+            try:
+                self._logfile.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._logfile = None
 
     def set_progress(self, current, total):
         self.progress.setMaximum(max(total, 1))
@@ -247,6 +275,7 @@ class MainWindow(QMainWindow):
         self.log_view.clear()
         self.progress.setValue(0)
         self._set_running(True)
+        self._open_logfile()
 
         make_video = self.video_check.isChecked()
         bg_style = BG_OPTIONS[self.bg_combo.currentIndex()][1]
@@ -278,6 +307,9 @@ class MainWindow(QMainWindow):
 
     def on_finished(self, success, message):
         self.append_log(("\n✅ " if success else "\n❌ ") + message)
+        if self._logpath:
+            self.append_log(f"📝 Log đã lưu: {self._logpath}")
+        self._close_logfile()
         self._set_running(False)
 
     def _set_running(self, running):
