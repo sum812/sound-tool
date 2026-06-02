@@ -11,8 +11,7 @@ và số lượng, tool sẽ tải audio của các video tương ứng.
 
 - Tải audio theo **Mới nhất / Phổ biến (nhiều view) / Cũ nhất**
 - Số lượng: **5 / 10 / 20 / Toàn bộ**
-- Thanh tiến trình + vùng log realtime (mỗi lần chạy tự lưu log vào
-  `<thư mục lưu>/logs/log_YYYYMMDD_HHMMSS.txt`)
+- Thanh tiến trình + vùng log realtime
 - Xuất ra **MP3 192kbps** (ưu tiên tải luồng audio-only, không tải cả video)
 - Tải kèm **thumbnail** (ảnh bìa .jpg)
 - Bỏ qua livestream đang phát
