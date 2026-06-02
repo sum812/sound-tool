@@ -56,6 +56,7 @@ EFFECT_OPTIONS = [
 ]
 SONG_OPTIONS = [
     ("Không chèn", 0),
+    ("1 bài", 1),
     ("2 bài", 2),
     ("3 bài", 3),
     ("4 bài", 4),
