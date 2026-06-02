@@ -27,11 +27,14 @@ YT_REMOTE_COMPONENTS = {"ejs:github"}
 
 
 def _ensure_js_runtime_on_path():
-    """Đưa deno (JS runtime, nếu đã cài) vào PATH để yt-dlp tự tìm thấy."""
+    """Đưa deno (JS runtime) vào PATH để yt-dlp tự tìm thấy (kể cả bản exe)."""
     cur = os.environ.get("PATH", "")
-    for p in (os.path.expanduser("~/.deno/bin"), "/usr/local/bin",
-              os.path.expanduser("~/.local/bin")):
-        if os.path.isdir(p) and p not in cur.split(os.pathsep):
+    cands = [os.path.expanduser("~/.deno/bin"), "/usr/local/bin",
+             os.path.expanduser("~/.local/bin")]
+    if getattr(sys, "frozen", False):
+        cands.insert(0, getattr(sys, "_MEIPASS", os.path.dirname(sys.executable)))
+    for p in cands:
+        if p and os.path.isdir(p) and p not in cur.split(os.pathsep):
             os.environ["PATH"] = p + os.pathsep + cur
             cur = os.environ["PATH"]
 
@@ -52,6 +55,34 @@ def cookie_opts(browser):
     """
     b = (browser or "").strip().lower()
     return {"cookiesfrombrowser": (b,)} if b else {}
+
+
+def resolve_cookies(browser, log=print):
+    """Kiểm tra đọc được cookie trình duyệt không; nếu KHÔNG thì bỏ qua (không lỗi).
+
+    Trên Windows, Chrome 127+ mã hoá cookie (App-Bound Encryption) nên yt-dlp
+    thường không đọc được -> trả "" để chạy tiếp KHÔNG dùng cookie, thay vì làm
+    đổ cả thao tác với 'failed to load cookies'.
+    """
+    b = (browser or "").strip()
+    if not b:
+        return ""
+    try:
+        from yt_dlp.cookies import extract_cookies_from_browser
+
+        class _Silent:
+            def debug(self, *a, **k):
+                pass
+            info = warning = error = debug
+
+        extract_cookies_from_browser(b, logger=_Silent())
+        return b
+    except Exception as ex:  # noqa: BLE001
+        tail = (str(ex).strip().splitlines() or [str(ex)])[-1][:120]
+        log(f"  ⚠ Không đọc được cookie '{b}' ({tail}). Tiếp tục KHÔNG dùng "
+            "cookie. (Windows: Chrome 127+ mã hoá cookie nên thường không đọc "
+            "được — có thể bỏ qua, hoặc thử Firefox.)")
+        return ""
 
 
 def friendly_error(msg):
@@ -127,6 +158,8 @@ class ListWorker(QThread):
             self.failed.emit("Chưa cài đặt yt-dlp (pip install yt-dlp).")
             return
         try:
+            self.cookies_browser = resolve_cookies(
+                self.cookies_browser, self.log.emit)
             if self.sort_mode == "popular":
                 ordered = self._popular_videos()
             else:
@@ -301,6 +334,8 @@ class DownloadWorker(QThread):
             if not selected:
                 self.finished_signal.emit(False, "Chưa chọn video nào để tải.")
                 return
+            self.cookies_browser = resolve_cookies(
+                self.cookies_browser, self.log.emit)
             total = len(selected)
             os.makedirs(self.out_dir, exist_ok=True)
             if not has_js_runtime():

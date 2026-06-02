@@ -35,11 +35,19 @@ jobs:
           $exe = Get-ChildItem -Recurse -Filter ffmpeg.exe ffmpeg_extract | Select-Object -First 1
           Copy-Item $exe.FullName -Destination ffmpeg.exe
 
+      - name: Download deno (JS runtime cho yt-dlp)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" -OutFile deno.zip
+          Expand-Archive deno.zip -DestinationPath deno_extract -Force
+          Copy-Item deno_extract/deno.exe -Destination deno.exe
+
       - name: Build EXE
         shell: pwsh
         run: |
           pyinstaller --onefile --windowed --name SoundTool `
             --add-binary "ffmpeg.exe;." `
+            --add-binary "deno.exe;." `
             --add-data "assets;assets" `
             --hidden-import make_video `
             --hidden-import thumb_gen `
