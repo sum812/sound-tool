@@ -20,6 +20,54 @@ except ImportError:  # yt-dlp chưa cài
 # video. KHÔNG dùng cho bước tải vì android không cấp luồng audio-only.
 YT_VIEWCOUNT_EXTRACTOR_ARGS = {"youtube": {"player_client": ["android"]}}
 
+# yt-dlp 2026 cần "EJS challenge solver" (tải 1 lần từ GitHub, cache lại) + JS
+# runtime (deno) để giải mã chữ ký format YouTube. Thiếu nó -> "format not
+# available"/chỉ còn ảnh. Bật remote_components để yt-dlp tự tải solver script.
+YT_REMOTE_COMPONENTS = {"ejs:github"}
+
+
+def _ensure_js_runtime_on_path():
+    """Đưa deno (JS runtime, nếu đã cài) vào PATH để yt-dlp tự tìm thấy."""
+    cur = os.environ.get("PATH", "")
+    for p in (os.path.expanduser("~/.deno/bin"), "/usr/local/bin",
+              os.path.expanduser("~/.local/bin")):
+        if os.path.isdir(p) and p not in cur.split(os.pathsep):
+            os.environ["PATH"] = p + os.pathsep + cur
+            cur = os.environ["PATH"]
+
+
+_ensure_js_runtime_on_path()
+
+
+def has_js_runtime():
+    """yt-dlp cần JS runtime (deno/node/bun) để giải mã format YouTube."""
+    return any(shutil.which(x) for x in ("deno", "node", "bun", "qjs"))
+
+
+def cookie_opts(browser):
+    """Trả về dict tuỳ chọn cookie cho yt-dlp (đọc cookie từ trình duyệt).
+
+    YouTube ngày càng chặn bot ('Sign in to confirm you're not a bot'); dùng
+    cookie của trình duyệt đã ĐĂNG NHẬP YouTube sẽ vượt qua được.
+    """
+    b = (browser or "").strip().lower()
+    return {"cookiesfrombrowser": (b,)} if b else {}
+
+
+def friendly_error(msg):
+    """Đổi lỗi yt-dlp khó hiểu thành gợi ý tiếng Việt cho người dùng."""
+    low = (msg or "").lower()
+    if "not a bot" in low or "sign in to confirm" in low:
+        return ("YouTube chặn bot. Hãy chọn 'Cookie trình duyệt' = trình duyệt "
+                "mà bạn ĐÃ đăng nhập YouTube (vd Chrome), rồi thử lại.")
+    if "429" in low or "too many requests" in low:
+        return ("Bị giới hạn tần suất (HTTP 429). Đợi vài phút rồi thử lại, "
+                "và nên bật 'Cookie trình duyệt'.")
+    if "requested format is not available" in low:
+        return ("Không lấy được luồng audio (thiếu JS runtime 'deno' hoặc bị "
+                "YouTube giới hạn). Cài deno và/hoặc bật 'Cookie trình duyệt'.")
+    return "\n".join((msg or "").strip().splitlines()[-3:])
+
 
 def get_ffmpeg_location():
     """Trả về thư mục chứa ffmpeg khi chạy bản đóng gói (.exe), ngược lại None.
@@ -64,10 +112,11 @@ class ListWorker(QThread):
     listed = Signal(list)     # danh sách entry (dict) đã sắp xếp
     failed = Signal(str)
 
-    def __init__(self, channel_url, sort_mode):
+    def __init__(self, channel_url, sort_mode, cookies_browser=""):
         super().__init__()
         self.channel_url = channel_url
         self.sort_mode = sort_mode    # 'newest' | 'popular' | 'oldest'
+        self.cookies_browser = cookies_browser
         self._cancel = False
 
     def cancel(self):
@@ -78,20 +127,21 @@ class ListWorker(QThread):
             self.failed.emit("Chưa cài đặt yt-dlp (pip install yt-dlp).")
             return
         try:
-            entries = self._list_videos()
+            if self.sort_mode == "popular":
+                ordered = self._popular_videos()
+            else:
+                entries = self._list_videos()
+                ordered = (list(reversed(entries))
+                           if self.sort_mode == "oldest" else entries)
             if self._cancel:
                 self.failed.emit("Đã hủy.")
                 return
-            if not entries:
+            if not ordered:
                 self.failed.emit("Không tìm thấy video nào trong kênh.")
-                return
-            ordered = self._sort(entries)
-            if self._cancel:
-                self.failed.emit("Đã hủy.")
                 return
             self.listed.emit(ordered)
         except Exception as ex:  # noqa: BLE001
-            self.failed.emit(f"Lỗi: {ex}")
+            self.failed.emit(friendly_error(str(ex)))
 
     def _list_videos(self):
         url = normalize_channel_url(self.channel_url)
@@ -102,6 +152,7 @@ class ListWorker(QThread):
             "quiet": True,
             "no_warnings": True,
             "ignoreerrors": True,
+            **cookie_opts(self.cookies_browser),
         }
         with YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -109,20 +160,52 @@ class ListWorker(QThread):
         self.log.emit(f"Tìm thấy {len(entries)} video.")
         return entries
 
-    def _sort(self, entries):
-        """Sắp xếp toàn bộ video theo chế độ (không cắt số lượng).
+    def _channel_id(self):
+        """Lấy channel_id (rẻ) để dựng playlist 'popular uploads'."""
+        url = normalize_channel_url(self.channel_url)
+        opts = {
+            "extract_flat": "in_playlist", "skip_download": True,
+            "quiet": True, "no_warnings": True, "ignoreerrors": True,
+            "playlistend": 1, **cookie_opts(self.cookies_browser),
+        }
+        with YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False) or {}
+        return info.get("channel_id")
 
-        Danh sách flat từ tab /videos đã theo thứ tự mới nhất -> cũ nhất, nên:
-        - newest: giữ nguyên thứ tự
-        - oldest: đảo ngược
-        - popular: lấy view_count thật của TẤT CẢ video rồi xếp theo view giảm dần
+    def _popular_videos(self):
+        """Lấy video PHỔ BIẾN qua playlist 'popular uploads' (UULP...) của kênh.
+
+        Playlist này đã sắp theo lượt xem giảm dần và kèm view_count, chỉ tốn 1
+        request -> KHÔNG quét từng video nên tránh bị YouTube chặn (429/bot).
+        YouTube giới hạn playlist này ở ~200 video phổ biến nhất.
         """
-        mode = self.sort_mode
-        if mode == "oldest":
-            return list(reversed(entries))
-        if mode == "popular":
-            return self._rank_by_views(entries)
-        return list(entries)  # newest
+        cid = self._channel_id()
+        if self._cancel:
+            return []
+        if cid and len(cid) > 2:
+            pid = "UULP" + cid[2:]
+            self.log.emit("Đang lấy danh sách video phổ biến (top theo view)...")
+            opts = {
+                "extract_flat": "in_playlist", "skip_download": True,
+                "quiet": True, "no_warnings": True, "ignoreerrors": True,
+                **cookie_opts(self.cookies_browser),
+            }
+            try:
+                with YoutubeDL(opts) as ydl:
+                    p = ydl.extract_info(
+                        f"https://www.youtube.com/playlist?list={pid}",
+                        download=False) or {}
+                ents = [e for e in (p.get("entries") or []) if e]
+                if ents:
+                    self.log.emit(
+                        f"Tìm thấy {len(ents)} video phổ biến nhất (sắp theo view).")
+                    return ents
+            except Exception as ex:  # noqa: BLE001
+                self.log.emit(f"  ⚠ Không lấy được playlist phổ biến ({ex}).")
+        # Fallback: quét lượt xem từng video (chậm + dễ bị giới hạn).
+        self.log.emit("Chuyển sang quét lượt xem từng video (chậm hơn)...")
+        entries = self._list_videos()
+        return self._rank_by_views(entries) if entries else []
 
     def _rank_by_views(self, entries):
         """Lấy lượt xem của TẤT CẢ video (đa luồng), gán vào entry rồi xếp giảm dần."""
@@ -134,7 +217,7 @@ class ListWorker(QThread):
         views = {}
         done = 0
         ok = 0
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             futures = {pool.submit(self._fetch_view_count, e): e for e in entries}
             for fut in as_completed(futures):
                 if self._cancel:
@@ -167,6 +250,7 @@ class ListWorker(QThread):
             "no_warnings": True,
             "ignoreerrors": True,
             "extractor_args": YT_VIEWCOUNT_EXTRACTOR_ARGS,
+            **cookie_opts(self.cookies_browser),
         }
         try:
             with YoutubeDL(opts) as ydl:
@@ -187,10 +271,11 @@ class DownloadWorker(QThread):
                  download_thumbnail=False, make_video=False,
                  bg_style="gradient", text_color="",
                  keep_tracklist=False, effects=None,
-                 music_dir="", n_songs=0):
+                 music_dir="", n_songs=0, cookies_browser=""):
         super().__init__()
         self.entries = list(entries)  # danh sách video user đã chọn để tải
         self.out_dir = out_dir
+        self.cookies_browser = cookies_browser
         # Tạo video cần có thumbnail -> tự bật tải thumbnail khi tạo video.
         self.make_video = make_video
         self.download_thumbnail = download_thumbnail or make_video
@@ -218,6 +303,11 @@ class DownloadWorker(QThread):
                 return
             total = len(selected)
             os.makedirs(self.out_dir, exist_ok=True)
+            if not has_js_runtime():
+                self.log.emit(
+                    "⚠ Chưa thấy JS runtime (deno). YouTube hiện cần deno để giải "
+                    "mã format — nếu tải lỗi 'không lấy được luồng', hãy cài: "
+                    "curl -fsSL https://deno.land/install.sh | sh")
             self.log.emit(f"==> Sẽ tải audio của {total} video vào: {self.out_dir}")
             self.progress.emit(0, total)
 
@@ -283,11 +373,16 @@ class DownloadWorker(QThread):
             ],
             "quiet": True,
             "no_warnings": True,
-            "ignoreerrors": True,
+            # ignoreerrors=False để lỗi (vd chặn bot) NỔI lên cho ta báo cho user,
+            # thay vì âm thầm trả None rồi tưởng nhầm là thành công.
+            "ignoreerrors": False,
             "progress_hooks": [self._hook],
             # Bỏ qua video đang LIVE / sắp phát (stream không có điểm kết thúc,
             # nếu tải sẽ chạy mãi không dừng).
             "match_filter": _skip_live_filter,
+            # Bật EJS solver để yt-dlp giải mã chữ ký format (cần JS runtime deno).
+            "remote_components": YT_REMOTE_COMPONENTS,
+            **cookie_opts(self.cookies_browser),
             # KHÔNG ép player_client=android ở đây: client android chỉ trả về bản
             # video gộp (itag 18) nên sẽ tải cả video. Dùng client mặc định để
             # YouTube cấp luồng audio-only đúng như mong muốn.
@@ -307,14 +402,22 @@ class DownloadWorker(QThread):
             t = time.time()
             with YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(vid, download=True)
+            if self._cancel:
+                return False
+            # info=None nghĩa là KHÔNG tải được (vd bị match_filter bỏ qua, hoặc
+            # YouTube không trả luồng) -> báo lỗi, KHÔNG tính là thành công.
+            if not info:
+                self.log.emit("  ⚠ Không tải được video (bị bỏ qua hoặc YouTube "
+                              "không trả luồng audio).")
+                return False
             self.log.emit(f"  ⏱ Tải + tách MP3: {time.time() - t:.1f}s")
-            if self.make_video and not self._cancel:
+            if self.make_video:
                 self._make_video(info)
             return True
         except Exception as ex:  # noqa: BLE001
             if self._cancel:
                 return False
-            self.log.emit(f"  Lỗi khi tải: {ex}")
+            self.log.emit("  ❌ Lỗi khi tải: " + friendly_error(str(ex)))
             return False
 
     def _make_video(self, info):

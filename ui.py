@@ -28,6 +28,16 @@ SORT_OPTIONS = [
     ("Phổ biến (nhiều view)", "popular"),
     ("Cũ nhất", "oldest"),
 ]
+# Cookie trình duyệt: vượt qua chặn bot "Sign in to confirm you're not a bot".
+# Chọn trình duyệt mà bạn ĐÃ đăng nhập YouTube.
+COOKIE_OPTIONS = [
+    ("Chrome", "chrome"),
+    ("Firefox", "firefox"),
+    ("Edge", "edge"),
+    ("Brave", "brave"),
+    ("Chromium", "chromium"),
+    ("Không dùng cookie", ""),
+]
 BG_OPTIONS = [
     ("Tự động (đổi theo video)", "grad_auto"),
     ("Gradient: Cam → Hồng", "grad_orange_pink"),
@@ -93,7 +103,15 @@ class MainWindow(QMainWindow):
         for label, _ in SORT_OPTIONS:
             self.sort_combo.addItem(label)
         opts.addWidget(self.sort_combo)
-        opts.addSpacing(16)
+        opts.addSpacing(12)
+        opts.addWidget(QLabel("Cookie trình duyệt:"))
+        self.cookie_combo = QComboBox()
+        for label, _ in COOKIE_OPTIONS:
+            self.cookie_combo.addItem(label)
+        self.cookie_combo.setToolTip(
+            "Chọn trình duyệt mà bạn ĐÃ đăng nhập YouTube để vượt qua chặn bot.")
+        opts.addWidget(self.cookie_combo)
+        opts.addSpacing(12)
         self.fetch_btn = QPushButton("🔎  Lấy danh sách video")
         self.fetch_btn.clicked.connect(self.fetch_list)
         opts.addWidget(self.fetch_btn)
@@ -262,13 +280,14 @@ class MainWindow(QMainWindow):
             self.append_log("⚠ Vui lòng nhập URL kênh YouTube.")
             return
         sort_mode = SORT_OPTIONS[self.sort_combo.currentIndex()][1]
+        cookies = COOKIE_OPTIONS[self.cookie_combo.currentIndex()][1]
 
         self.log_view.clear()
         self.video_list.clear()
         self._set_listing(True)
         self.append_log("Đang lấy danh sách video...")
 
-        self.list_worker = ListWorker(url, sort_mode)
+        self.list_worker = ListWorker(url, sort_mode, cookies_browser=cookies)
         self.list_worker.log.connect(self.append_log)
         self.list_worker.listed.connect(self.populate_list)
         self.list_worker.failed.connect(self.on_list_failed)
@@ -350,6 +369,7 @@ class MainWindow(QMainWindow):
             effects=effects,
             music_dir=self.music_dir,
             n_songs=n_songs,
+            cookies_browser=COOKIE_OPTIONS[self.cookie_combo.currentIndex()][1],
         )
         self.worker.log.connect(self.append_log)
         self.worker.progress.connect(self.set_progress)
@@ -369,7 +389,8 @@ class MainWindow(QMainWindow):
     def _set_listing(self, listing):
         """Khoá UI khi đang lấy danh sách (bước 1)."""
         for w in (self.fetch_btn, self.url_input, self.sort_combo,
-                  self.download_btn, self.check_all_btn, self.uncheck_all_btn):
+                  self.cookie_combo, self.download_btn, self.check_all_btn,
+                  self.uncheck_all_btn):
             w.setEnabled(not listing)
         self.fetch_btn.setText("⏳ Đang lấy..." if listing else "🔎  Lấy danh sách video")
 
@@ -378,6 +399,7 @@ class MainWindow(QMainWindow):
         self.cancel_btn.setEnabled(running)
         self.url_input.setEnabled(not running)
         self.sort_combo.setEnabled(not running)
+        self.cookie_combo.setEnabled(not running)
         self.fetch_btn.setEnabled(not running)
         self.video_list.setEnabled(not running)
         self.check_all_btn.setEnabled(not running)

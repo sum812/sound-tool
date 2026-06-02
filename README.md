@@ -134,6 +134,18 @@ sound-tool/
 └── .github/workflows/build.yml   # CI build exe + release
 ```
 
+## Bị YouTube chặn? ("Sign in to confirm you're not a bot" / không lấy được luồng)
+
+YouTube hiện chặn các yêu cầu tự động và cần JS runtime để giải mã format:
+
+1. Cài **JS runtime deno** (bắt buộc với YouTube hiện tại):
+   `curl -fsSL https://deno.land/install.sh | sh`. Tool tự thêm `~/.deno/bin` vào
+   PATH và tải "EJS solver script" từ GitHub (1 lần, cache lại).
+2. Chọn **"Cookie trình duyệt"** = trình duyệt **đã đăng nhập YouTube** (vd Chrome)
+   để vượt qua chặn bot. Linux cần gói `secretstorage` (có trong requirements).
+3. Ưu tiên **"Phổ biến"** (lấy 1 request top theo view) / **"Mới nhất"** để tránh
+   bị giới hạn tần suất (HTTP 429).
+
 ## Lưu ý
 
 - Chỉ dùng để tải nội dung bạn có quyền sử dụng; tôn trọng bản quyền và
