@@ -56,6 +56,13 @@ EFFECT_OPTIONS = [
     ("leaves", "Lá rơi"),
     ("bokeh", "Đốm sáng"),
 ]
+SONG_OPTIONS = [
+    ("Không chèn", 0),
+    ("2 bài", 2),
+    ("3 bài", 3),
+    ("4 bài", 4),
+    ("5 bài", 5),
+]
 
 
 class MainWindow(QMainWindow):
@@ -127,7 +134,7 @@ class MainWindow(QMainWindow):
         root.addWidget(self.tracklist_check)
 
         fx_row = QHBoxLayout()
-        fx_row.addWidget(QLabel("Hiệu ứng:"))
+        fx_row.addWidget(QLabel("Hiệu ứng động (trong video):"))
         self.fx_checks = {}
         for key, label in EFFECT_OPTIONS:
             cb = QCheckBox(label)
@@ -136,6 +143,24 @@ class MainWindow(QMainWindow):
         fx_row.addStretch(1)
         root.addLayout(fx_row)
 
+        # --- Chèn nhạc của mình vào ~70-80% video ---
+        music_row = QHBoxLayout()
+        music_row.addWidget(QLabel("Thư mục nhạc:"))
+        self.music_label = QLineEdit()
+        self.music_label.setReadOnly(True)
+        self.music_label.setPlaceholderText("(tuỳ chọn) thư mục chứa mp3 của bạn")
+        music_row.addWidget(self.music_label, 1)
+        self.music_btn = QPushButton("Chọn...")
+        self.music_btn.clicked.connect(self.choose_music_dir)
+        music_row.addWidget(self.music_btn)
+        music_row.addWidget(QLabel("Số bài chèn:"))
+        self.song_combo = QComboBox()
+        for label, _ in SONG_OPTIONS:
+            self.song_combo.addItem(label)
+        music_row.addWidget(self.song_combo)
+        root.addLayout(music_row)
+
+        self.music_dir = ""
         self._on_video_toggled(False)
 
         # --- Thư mục lưu ---
@@ -181,11 +206,17 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ #
     def _on_video_toggled(self, checked):
-        self.bg_combo.setEnabled(checked)
-        self.color_combo.setEnabled(checked)
-        self.tracklist_check.setEnabled(checked)
+        for w in (self.bg_combo, self.color_combo, self.tracklist_check,
+                  self.music_label, self.music_btn, self.song_combo):
+            w.setEnabled(checked)
         for cb in self.fx_checks.values():
             cb.setEnabled(checked)
+
+    def choose_music_dir(self):
+        path = QFileDialog.getExistingDirectory(self, "Chọn thư mục nhạc")
+        if path:
+            self.music_dir = path
+            self.music_label.setText(path)
 
     def choose_dir(self):
         path = QFileDialog.getExistingDirectory(self, "Chọn thư mục lưu", self.out_dir)
@@ -221,6 +252,7 @@ class MainWindow(QMainWindow):
         bg_style = BG_OPTIONS[self.bg_combo.currentIndex()][1]
         text_color = COLOR_OPTIONS[self.color_combo.currentIndex()][1]
         effects = [k for k, _ in EFFECT_OPTIONS if self.fx_checks[k].isChecked()]
+        n_songs = SONG_OPTIONS[self.song_combo.currentIndex()][1]
 
         self.worker = DownloadWorker(
             url, sort_mode, count, self.out_dir,
@@ -230,6 +262,8 @@ class MainWindow(QMainWindow):
             text_color=text_color,
             keep_tracklist=self.tracklist_check.isChecked(),
             effects=effects,
+            music_dir=self.music_dir,
+            n_songs=n_songs,
         )
         self.worker.log.connect(self.append_log)
         self.worker.progress.connect(self.set_progress)
@@ -256,7 +290,8 @@ class MainWindow(QMainWindow):
         self.thumb_check.setEnabled(not running)
         self.video_check.setEnabled(not running)
         if running:
-            for w in ([self.bg_combo, self.color_combo, self.tracklist_check]
+            for w in ([self.bg_combo, self.color_combo, self.tracklist_check,
+                       self.music_label, self.music_btn, self.song_combo]
                       + list(self.fx_checks.values())):
                 w.setEnabled(False)
         else:

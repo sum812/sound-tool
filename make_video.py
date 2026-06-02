@@ -46,7 +46,7 @@ def _looks_like_clean_stop(returncode, stderr, out_path):
 
 
 def make_video(image_path, audio_path, out_path, ffmpeg_dir=None,
-               size="1280x720", log=print):
+               size="1280x720", effects=None, log=print):
     """Tạo video MP4 từ 1 ảnh tĩnh + nhạc/lời nói.
 
     - Ảnh được scale vừa khung `size`, thêm viền đen nếu lệch tỉ lệ.
@@ -63,33 +63,61 @@ def make_video(image_path, audio_path, out_path, ffmpeg_dir=None,
         return None
 
     w, h = size.split("x")
-    vf = (
+    scalepad = (
         f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
-        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p"
+        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
     )
     ff = _ffmpeg(ffmpeg_dir)
-    # Tối ưu cho ảnh TĨNH + audio dài (vd video 2 tiếng):
-    # - framerate 2 + KHÔNG ép -r cao  -> chỉ encode ~2 frame/giây thay vì 24
-    #   (video 2h: ~14k frame thay vì 172k) -> nhanh hơn nhiều lần.
-    # - tune stillimage + ultrafast      -> encode frame tĩnh cực nhanh.
-    # - -c:a copy: COPY thẳng MP3, KHÔNG re-encode audio 2h -> gần như tức thì.
-    #   (mp3-in-mp4 hợp lệ; YouTube tự re-encode khi upload.)
-    cmd = [
-        ff, "-y",
-        "-nostdin",
-        "-loop", "1", "-framerate", "2", "-i", image_path,
-        "-i", audio_path,
-        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage",
-        # GOP lớn: ảnh tĩnh giống hệt nhau -> P-frame gần như rỗng -> file rất nhỏ.
-        "-crf", "26", "-pix_fmt", "yuv420p", "-vf", vf, "-g", "240",
-        "-c:a", "copy",
-        "-shortest", "-movflags", "+faststart",
-        out_path,
-    ]
-    log("  Đang ghép ảnh + audio thành video...")
+
+    # Tạo overlay hiệu ứng động (nếu có). Lỗi -> quay về video tĩnh.
+    overlay = None
+    if effects:
+        try:
+            import effects as _fx
+            overlay = _fx.make_overlay_clip(
+                effects, out_path + ".fxov.mov", ffmpeg_dir=ffmpeg_dir,
+                size=(int(w), int(h)), fps=15, dur=4, log=log)
+        except ImportError:
+            pass
+
+    if overlay:
+        # Có hiệu ứng động: phải ENCODE lại video (không copy được) -> chậm hơn.
+        # 15fps cho audio dài để cân bằng mượt/tốc độ. Audio vẫn copy.
+        fc = (f"[0:v]{scalepad}[bg];"
+              f"[bg][1:v]overlay=shortest=0,format=yuv420p[v]")
+        cmd = [
+            ff, "-y", "-nostdin",
+            "-loop", "1", "-framerate", "15", "-i", image_path,
+            "-stream_loop", "-1", "-i", overlay,
+            "-i", audio_path,
+            "-filter_complex", fc, "-map", "[v]", "-map", "2:a",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "25",
+            "-pix_fmt", "yuv420p", "-r", "15", "-g", "150",
+            "-c:a", "copy", "-shortest", "-movflags", "+faststart",
+            out_path,
+        ]
+        log("  Đang ghép video kèm hiệu ứng động (encode lại, sẽ lâu hơn)...")
+    else:
+        # Ảnh TĨNH + audio dài: fps thấp + GOP lớn + COPY thẳng MP3 -> rất nhanh.
+        cmd = [
+            ff, "-y", "-nostdin",
+            "-loop", "1", "-framerate", "2", "-i", image_path,
+            "-i", audio_path,
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage",
+            "-crf", "26", "-pix_fmt", "yuv420p",
+            "-vf", scalepad + ",format=yuv420p", "-g", "240",
+            "-c:a", "copy", "-shortest", "-movflags", "+faststart",
+            out_path,
+        ]
+        log("  Đang ghép ảnh + audio thành video...")
     res = subprocess.run(
         cmd, check=False, capture_output=True, text=True, **_spawn_kwargs()
     )
+    if overlay and os.path.exists(overlay):
+        try:
+            os.remove(overlay)
+        except OSError:
+            pass
     err = (res.stderr or "").strip()
     if _looks_like_clean_stop(res.returncode, err, out_path):
         if res.returncode != 0:

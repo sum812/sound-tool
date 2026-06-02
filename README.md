@@ -79,8 +79,12 @@ python main.py
    - **Giữ tracklist (timeline)**: OCR tìm vị trí từng dòng (mốc theo số 01-20,
      nội suy dòng OCR bỏ sót), cắt **pixel gốc** nên giữ đúng chữ Nhật/Việt, rồi
      **xếp lại 3 cột**. Ảnh không có tracklist thì tự bỏ qua.
-   - **Hiệu ứng tĩnh** (chọn nhiều): Tuyết / Hoa anh đào / Lá rơi / Đốm sáng —
-     rắc lên thumbnail, không ảnh hưởng tốc độ ghép video.
+3b. **Chèn nhạc của bạn** (tuỳ chọn): chọn "Thư mục nhạc" + số bài (2-5). Tool
+    chèn ngẫu nhiên các bài vào mốc **~70-80%** của audio trước khi ghép video
+    (file MP3 tải về vẫn giữ nguyên bản gốc).
+3c. **Hiệu ứng động trong video** (chọn nhiều): Tuyết / Hoa anh đào / Lá rơi /
+    Đốm sáng — rơi chuyển động thật. Khi bật, video phải encode lại nên **chậm
+    hơn** (chấp nhận được); không bật thì giữ tốc độ ghép cực nhanh.
    - Nếu ảnh không có chủ thể rõ (vd thumbnail lyric) → tự fallback: giữ ảnh gốc +
      tăng tương phản/độ tươi + dải tiêu đề.
 3. **Ghép video** ảnh tĩnh + MP3 → `.mp4` 1280×720. Tối ưu cho audio dài: encode
@@ -120,8 +124,9 @@ sound-tool/
 ├── downloader.py     # Worker QThread: yt-dlp + điều phối tạo video
 ├── thumb_gen.py      # Làm mới thumbnail: rembg (tách nền) + Pillow (nền + chữ)
 ├── tracklist.py      # OCR + cắt pixel gốc, xếp lại tracklist theo cột
-├── effects.py        # Hiệu ứng tĩnh (tuyết / hoa / lá / đốm sáng)
-├── make_video.py     # Ghép ảnh tĩnh + MP3 thành MP4 (ffmpeg)
+├── effects.py        # Hiệu ứng động: clip overlay lặp liền mạch (tuyết/hoa/lá/bokeh)
+├── audio_mix.py      # Chèn nhạc của user vào ~70-80% audio
+├── make_video.py     # Ghép ảnh + audio thành MP4 (tĩnh nhanh / có hiệu ứng động)
 ├── assets/font.ttc   # Font đậm Noto Sans CJK (vẽ tiêu đề: Việt + Nhật/Trung/Hàn)
 ├── requirements.txt
 └── .github/workflows/build.yml   # CI build exe + release

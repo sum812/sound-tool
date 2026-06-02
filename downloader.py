@@ -62,7 +62,8 @@ class DownloadWorker(QThread):
     def __init__(self, channel_url, sort_mode, count, out_dir,
                  download_thumbnail=False, make_video=False,
                  bg_style="gradient", text_color="",
-                 keep_tracklist=False, effects=None):
+                 keep_tracklist=False, effects=None,
+                 music_dir="", n_songs=0):
         super().__init__()
         self.channel_url = channel_url
         self.sort_mode = sort_mode    # 'newest' | 'popular' | 'oldest'
@@ -75,6 +76,8 @@ class DownloadWorker(QThread):
         self.text_color = (text_color or "").strip()
         self.keep_tracklist = keep_tracklist
         self.effects = effects or []
+        self.music_dir = music_dir
+        self.n_songs = int(n_songs)
         self._cancel = False
         self._last_pct = -1
 
@@ -325,11 +328,11 @@ class DownloadWorker(QThread):
         try:
             import thumb_gen
             t = time.time()
+            # Hiệu ứng giờ áp vào VIDEO (động), không rắc lên thumbnail nữa.
             made = thumb_gen.regenerate(
                 thumb, final_thumb, title=title,
                 bg_style=self.bg_style, text_color=self.text_color,
-                keep_tracklist=self.keep_tracklist, effects=self.effects,
-                log=emit)
+                keep_tracklist=self.keep_tracklist, log=emit)
             self.log.emit(f"  ⏱ Làm thumbnail: {time.time() - t:.1f}s")
             if not made:
                 final_thumb = thumb  # lỗi -> dùng ảnh gốc
@@ -337,13 +340,29 @@ class DownloadWorker(QThread):
             self.log.emit("  ⚠ Thiếu module thumb_gen — dùng ảnh gốc.")
             final_thumb = thumb
 
-        # --- Ghép ảnh + MP3 thành video MP4 ---
+        # --- Chèn nhạc của user vào ~70-80% (nếu có) -> audio cho video ---
+        video_audio = mp3_path
+        if self.music_dir and self.n_songs > 0:
+            try:
+                import audio_mix
+                t = time.time()
+                combined = os.path.join(self.out_dir, ".tmp",
+                                        os.path.basename(stem) + "_mix.mp3")
+                os.makedirs(os.path.dirname(combined), exist_ok=True)
+                video_audio = audio_mix.insert_songs(
+                    mp3_path, info.get("duration"), self.music_dir,
+                    self.n_songs, combined, ffmpeg_dir=ff, log=emit)
+                self.log.emit(f"  ⏱ Chèn nhạc: {time.time() - t:.1f}s")
+            except ImportError:
+                self.log.emit("  ⚠ Thiếu module audio_mix.")
+
+        # --- Ghép ảnh + audio thành video MP4 (kèm hiệu ứng động nếu chọn) ---
         try:
             import make_video as mv
             t = time.time()
             mv.make_video(
-                final_thumb, mp3_path, stem + ".mp4",
-                ffmpeg_dir=ff, log=emit,
+                final_thumb, video_audio, stem + ".mp4",
+                ffmpeg_dir=ff, effects=self.effects, log=emit,
             )
             self.log.emit(f"  ⏱ Ghép video: {time.time() - t:.1f}s")
         except ImportError:

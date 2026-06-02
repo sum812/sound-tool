@@ -45,6 +45,7 @@ jobs:
             --hidden-import thumb_gen `
             --hidden-import tracklist `
             --hidden-import effects `
+            --hidden-import audio_mix `
             --copy-metadata pymatting `
             --collect-all PIL `
             --collect-all rembg `
