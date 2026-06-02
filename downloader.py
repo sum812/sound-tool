@@ -54,20 +54,142 @@ def _skip_live_filter(info):
     return None
 
 
+class ListWorker(QThread):
+    """Liệt kê TOÀN BỘ video của kênh (đã sắp xếp) để user tự chọn video tải.
+
+    Tách riêng khỏi DownloadWorker: bước này có thể chậm (nhất là 'popular' phải
+    lấy lượt xem của mọi video), nên chạy nền và trả danh sách về cho GUI.
+    """
+    log = Signal(str)
+    listed = Signal(list)     # danh sách entry (dict) đã sắp xếp
+    failed = Signal(str)
+
+    def __init__(self, channel_url, sort_mode):
+        super().__init__()
+        self.channel_url = channel_url
+        self.sort_mode = sort_mode    # 'newest' | 'popular' | 'oldest'
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        if YoutubeDL is None:
+            self.failed.emit("Chưa cài đặt yt-dlp (pip install yt-dlp).")
+            return
+        try:
+            entries = self._list_videos()
+            if self._cancel:
+                self.failed.emit("Đã hủy.")
+                return
+            if not entries:
+                self.failed.emit("Không tìm thấy video nào trong kênh.")
+                return
+            ordered = self._sort(entries)
+            if self._cancel:
+                self.failed.emit("Đã hủy.")
+                return
+            self.listed.emit(ordered)
+        except Exception as ex:  # noqa: BLE001
+            self.failed.emit(f"Lỗi: {ex}")
+
+    def _list_videos(self):
+        url = normalize_channel_url(self.channel_url)
+        self.log.emit(f"Đang lấy danh sách video từ: {url}")
+        opts = {
+            "extract_flat": "in_playlist",
+            "skip_download": True,
+            "quiet": True,
+            "no_warnings": True,
+            "ignoreerrors": True,
+        }
+        with YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+        entries = [e for e in (info.get("entries") or []) if e]
+        self.log.emit(f"Tìm thấy {len(entries)} video.")
+        return entries
+
+    def _sort(self, entries):
+        """Sắp xếp toàn bộ video theo chế độ (không cắt số lượng).
+
+        Danh sách flat từ tab /videos đã theo thứ tự mới nhất -> cũ nhất, nên:
+        - newest: giữ nguyên thứ tự
+        - oldest: đảo ngược
+        - popular: lấy view_count thật của TẤT CẢ video rồi xếp theo view giảm dần
+        """
+        mode = self.sort_mode
+        if mode == "oldest":
+            return list(reversed(entries))
+        if mode == "popular":
+            return self._rank_by_views(entries)
+        return list(entries)  # newest
+
+    def _rank_by_views(self, entries):
+        """Lấy lượt xem của TẤT CẢ video (đa luồng), gán vào entry rồi xếp giảm dần."""
+        total = len(entries)
+        self.log.emit(
+            f"Đang phân tích lượt xem của {total} video để xếp hạng phổ biến "
+            f"(có thể mất vài chục giây)..."
+        )
+        views = {}
+        done = 0
+        ok = 0
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futures = {pool.submit(self._fetch_view_count, e): e for e in entries}
+            for fut in as_completed(futures):
+                if self._cancel:
+                    break
+                vid, vc = fut.result()
+                views[vid] = vc or 0
+                if vc is not None:
+                    ok += 1
+                done += 1
+                if done % 20 == 0 or done == total:
+                    self.log.emit(f"  Đã phân tích {done}/{total} video...")
+        if ok == 0:
+            self.log.emit(
+                "  ⚠ Không lấy được lượt xem của video nào (có thể bị YouTube chặn). "
+                "Sẽ giữ thứ tự mới nhất."
+            )
+        elif ok < total:
+            self.log.emit(f"  ⚠ Chỉ lấy được lượt xem của {ok}/{total} video.")
+        # Gán view_count vào entry để GUI hiển thị.
+        for e in entries:
+            e["view_count"] = views.get(e.get("id"), 0)
+        return sorted(entries, key=lambda e: e.get("view_count", 0), reverse=True)
+
+    def _fetch_view_count(self, entry):
+        """Trả về (video_id, view_count) cho 1 video."""
+        vid = entry.get("id")
+        opts = {
+            "skip_download": True,
+            "quiet": True,
+            "no_warnings": True,
+            "ignoreerrors": True,
+            "extractor_args": YT_VIEWCOUNT_EXTRACTOR_ARGS,
+        }
+        try:
+            with YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(
+                    f"https://www.youtube.com/watch?v={vid}", download=False
+                )
+            return vid, (info or {}).get("view_count")
+        except Exception:  # noqa: BLE001
+            return vid, None
+
+
 class DownloadWorker(QThread):
     log = Signal(str)
     progress = Signal(int, int)        # (đã xong, tổng)
     finished_signal = Signal(bool, str)  # (thành công?, thông điệp)
 
-    def __init__(self, channel_url, sort_mode, count, out_dir,
+    def __init__(self, entries, out_dir,
                  download_thumbnail=False, make_video=False,
                  bg_style="gradient", text_color="",
                  keep_tracklist=False, effects=None,
                  music_dir="", n_songs=0):
         super().__init__()
-        self.channel_url = channel_url
-        self.sort_mode = sort_mode    # 'newest' | 'popular' | 'oldest'
-        self.count = int(count)       # 0 = toàn bộ
+        self.entries = list(entries)  # danh sách video user đã chọn để tải
         self.out_dir = out_dir
         # Tạo video cần có thumbnail -> tự bật tải thumbnail khi tạo video.
         self.make_video = make_video
@@ -90,15 +212,10 @@ class DownloadWorker(QThread):
             self.finished_signal.emit(False, "Chưa cài đặt yt-dlp (pip install yt-dlp).")
             return
         try:
-            entries = self._list_videos()
-            if self._cancel:
-                self.finished_signal.emit(False, "Đã hủy.")
+            selected = self.entries
+            if not selected:
+                self.finished_signal.emit(False, "Chưa chọn video nào để tải.")
                 return
-            if not entries:
-                self.finished_signal.emit(False, "Không tìm thấy video nào trong kênh.")
-                return
-
-            selected = self._select(entries)
             total = len(selected)
             os.makedirs(self.out_dir, exist_ok=True)
             self.log.emit(f"==> Sẽ tải audio của {total} video vào: {self.out_dir}")
@@ -136,102 +253,6 @@ class DownloadWorker(QThread):
         shutil.rmtree(tmp, ignore_errors=True)
 
     # ------------------------------------------------------------------ #
-    def _list_videos(self):
-        url = normalize_channel_url(self.channel_url)
-        self.log.emit(f"Đang lấy danh sách video từ: {url}")
-        opts = {
-            "extract_flat": "in_playlist",
-            "skip_download": True,
-            "quiet": True,
-            "no_warnings": True,
-            "ignoreerrors": True,
-        }
-        with YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-        entries = [e for e in (info.get("entries") or []) if e]
-        self.log.emit(f"Tìm thấy {len(entries)} video.")
-        return entries
-
-    def _select(self, entries):
-        """Chọn & sắp xếp video theo chế độ.
-
-        Danh sách flat từ tab /videos đã theo thứ tự mới nhất -> cũ nhất, nên:
-        - newest: giữ nguyên thứ tự
-        - oldest: đảo ngược
-        - popular: phải lấy view_count thật (flat không có) rồi xếp theo view giảm dần
-        """
-        mode = self.sort_mode
-        if mode == "oldest":
-            ordered = list(reversed(entries))
-        elif mode == "popular":
-            # Toàn bộ thì tải hết, không cần xếp hạng -> bỏ qua bước lấy view (chậm)
-            if self.count <= 0:
-                ordered = list(entries)
-            else:
-                ordered = self._rank_by_views(entries)
-        else:  # newest
-            ordered = list(entries)
-        if self.count > 0:
-            ordered = ordered[: self.count]
-        return ordered
-
-    def _rank_by_views(self, entries):
-        """Lấy lượt xem của TẤT CẢ video (đa luồng) rồi xếp theo view giảm dần.
-
-        Cần quét toàn bộ kênh vì video phổ biến nhất thường là video cũ,
-        không nằm trong số mới nhất.
-        """
-        total = len(entries)
-        self.log.emit(
-            f"Đang phân tích lượt xem của {total} video để xếp hạng phổ biến "
-            f"(có thể mất vài chục giây)..."
-        )
-        views = {}
-        done = 0
-        ok = 0
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            futures = {pool.submit(self._fetch_view_count, e): e for e in entries}
-            for fut in as_completed(futures):
-                if self._cancel:
-                    break
-                vid, vc = fut.result()
-                views[vid] = vc or 0
-                if vc is not None:
-                    ok += 1
-                done += 1
-                if done % 20 == 0 or done == total:
-                    self.log.emit(f"  Đã phân tích {done}/{total} video...")
-        if ok == 0:
-            self.log.emit(
-                "  ⚠ Không lấy được lượt xem của video nào (có thể bị YouTube chặn). "
-                "Sẽ giữ thứ tự mới nhất."
-            )
-        elif ok < total:
-            self.log.emit(f"  ⚠ Chỉ lấy được lượt xem của {ok}/{total} video.")
-        ordered = sorted(
-            entries, key=lambda e: views.get(e.get("id"), 0), reverse=True
-        )
-        return ordered
-
-    def _fetch_view_count(self, entry):
-        """Trả về (video_id, view_count) cho 1 video."""
-        vid = entry.get("id")
-        opts = {
-            "skip_download": True,
-            "quiet": True,
-            "no_warnings": True,
-            "ignoreerrors": True,
-            "extractor_args": YT_VIEWCOUNT_EXTRACTOR_ARGS,
-        }
-        try:
-            with YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(
-                    f"https://www.youtube.com/watch?v={vid}", download=False
-                )
-            return vid, (info or {}).get("view_count")
-        except Exception:  # noqa: BLE001
-            return vid, None
-
     def _download_one(self, entry, index=1):
         vid = entry.get("url") or entry.get("webpage_url") or entry.get("id")
         if vid and not str(vid).startswith("http"):

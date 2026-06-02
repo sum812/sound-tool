@@ -5,12 +5,14 @@ tuỳ chọn **tạo video YouTube**: tự động làm mới thumbnail (tách n
 vẽ lại tiêu đề) rồi ghép với MP3 thành video `.mp4`.
 
 Nhập URL kênh (ví dụ `https://www.youtube.com/@channelABC`), chọn cách sắp xếp
-và số lượng, tool sẽ tải audio của các video tương ứng.
+rồi bấm **Lấy danh sách video**. Tool liệt kê **toàn bộ** video của kênh; bạn
+**tích chọn** đúng những video muốn tải rồi bấm **Tải video đã chọn**.
 
 ## Tính năng
 
-- Tải audio theo **Mới nhất / Phổ biến (nhiều view) / Cũ nhất**
-- Số lượng: **5 / 10 / 20 / Toàn bộ**
+- Sắp xếp danh sách theo **Mới nhất / Phổ biến (nhiều view) / Cũ nhất**
+- Liệt kê **toàn bộ** video kênh, **chọn từng video** bằng checkbox
+  (kèm nút *Chọn tất cả / Bỏ chọn*); chế độ "Phổ biến" hiển thị lượt xem
 - Thanh tiến trình + vùng log realtime
 - Xuất ra **MP3 192kbps** (ưu tiên tải luồng audio-only, không tải cả video)
 - Tải kèm **thumbnail** (ảnh bìa .jpg)

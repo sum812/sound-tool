@@ -1,14 +1,18 @@
 """Giao diện PySide6 cho SoundTool."""
 import os
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QPlainTextEdit,
     QProgressBar,
@@ -17,18 +21,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from downloader import DownloadWorker
+from downloader import DownloadWorker, ListWorker
 
 SORT_OPTIONS = [
     ("Mới nhất", "newest"),
     ("Phổ biến (nhiều view)", "popular"),
     ("Cũ nhất", "oldest"),
-]
-COUNT_OPTIONS = [
-    ("5 video", 5),
-    ("10 video", 10),
-    ("20 video", 20),
-    ("Toàn bộ", 0),
 ]
 BG_OPTIONS = [
     ("Tự động (đổi theo video)", "grad_auto"),
@@ -69,8 +67,10 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("SoundTool - Tải audio từ kênh YouTube")
-        self.resize(720, 560)
+        self.resize(720, 620)
         self.worker = None
+        self.list_worker = None
+        self.sort_mode = SORT_OPTIONS[0][1]
         self.out_dir = os.path.join(os.getcwd(), "downloads")
 
         central = QWidget()
@@ -85,22 +85,41 @@ class MainWindow(QMainWindow):
         self.url_input.setPlaceholderText("https://www.youtube.com/@channelABC")
         root.addWidget(self.url_input)
 
-        # --- Tuỳ chọn sắp xếp + số lượng ---
+        # --- Sắp xếp + nút lấy danh sách ---
         opts = QHBoxLayout()
         opts.addWidget(QLabel("Sắp xếp:"))
         self.sort_combo = QComboBox()
         for label, _ in SORT_OPTIONS:
             self.sort_combo.addItem(label)
         opts.addWidget(self.sort_combo)
-
         opts.addSpacing(16)
-        opts.addWidget(QLabel("Số lượng:"))
-        self.count_combo = QComboBox()
-        for label, _ in COUNT_OPTIONS:
-            self.count_combo.addItem(label)
-        opts.addWidget(self.count_combo)
+        self.fetch_btn = QPushButton("🔎  Lấy danh sách video")
+        self.fetch_btn.clicked.connect(self.fetch_list)
+        opts.addWidget(self.fetch_btn)
         opts.addStretch(1)
         root.addLayout(opts)
+
+        # --- Danh sách video (checkbox) để tự chọn video tải ---
+        sel_row = QHBoxLayout()
+        self.select_label = QLabel("Chọn video để tải:")
+        sel_row.addWidget(self.select_label)
+        sel_row.addStretch(1)
+        self.check_all_btn = QPushButton("Chọn tất cả")
+        self.check_all_btn.clicked.connect(lambda: self._set_all_checks(True))
+        self.uncheck_all_btn = QPushButton("Bỏ chọn")
+        self.uncheck_all_btn.clicked.connect(lambda: self._set_all_checks(False))
+        for b in (self.check_all_btn, self.uncheck_all_btn):
+            b.setEnabled(False)
+            sel_row.addWidget(b)
+        root.addLayout(sel_row)
+
+        self.video_list = QListWidget()
+        self.video_list.setSelectionMode(QAbstractItemView.NoSelection)
+        # Vùng cố định, danh sách dài sẽ tự cuộn bên trong (không kéo dài cửa sổ).
+        self.video_list.setMinimumHeight(150)
+        self.video_list.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.video_list.itemChanged.connect(self._update_selected_count)
+        root.addWidget(self.video_list, 3)
 
         # --- Tuỳ chọn thêm ---
         self.thumb_check = QCheckBox("Tải kèm thumbnail (ảnh bìa .jpg)")
@@ -176,7 +195,7 @@ class MainWindow(QMainWindow):
 
         # --- Nút tải / hủy ---
         btn_row = QHBoxLayout()
-        self.download_btn = QPushButton("⬇  Tải audio")
+        self.download_btn = QPushButton("⬇  Tải video đã chọn")
         self.download_btn.clicked.connect(self.start_download)
         self.download_btn.setMinimumHeight(38)
         btn_row.addWidget(self.download_btn, 2)
@@ -235,16 +254,82 @@ class MainWindow(QMainWindow):
         self.progress.setValue(current)
 
     # ------------------------------------------------------------------ #
-    def start_download(self):
+    def fetch_list(self):
+        """Bước 1: lấy TOÀN BỘ video của kênh (đã sắp xếp) để hiển thị cho user chọn."""
         url = self.url_input.text().strip()
         if not url:
             self.append_log("⚠ Vui lòng nhập URL kênh YouTube.")
             return
-
         sort_mode = SORT_OPTIONS[self.sort_combo.currentIndex()][1]
-        count = COUNT_OPTIONS[self.count_combo.currentIndex()][1]
 
         self.log_view.clear()
+        self.video_list.clear()
+        self._set_listing(True)
+        self.append_log("Đang lấy danh sách video...")
+
+        self.list_worker = ListWorker(url, sort_mode)
+        self.list_worker.log.connect(self.append_log)
+        self.list_worker.listed.connect(self.populate_list)
+        self.list_worker.failed.connect(self.on_list_failed)
+        self.list_worker.start()
+
+    def populate_list(self, entries):
+        """Đổ danh sách video vào QListWidget, mỗi dòng có checkbox (mặc định chọn)."""
+        self.sort_mode = SORT_OPTIONS[self.sort_combo.currentIndex()][1]
+        self.video_list.blockSignals(True)
+        self.video_list.clear()
+        for i, e in enumerate(entries, 1):
+            title = e.get("title") or e.get("id") or "video"
+            views = e.get("view_count")
+            label = f"{i:>3}. {title}"
+            if self.sort_mode == "popular" and views:
+                label += f"   ({views:,} view)"
+            item = QListWidgetItem(label)
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked)
+            item.setData(Qt.UserRole, e)
+            self.video_list.addItem(item)
+        self.video_list.blockSignals(False)
+        self._set_listing(False)
+        self.check_all_btn.setEnabled(True)
+        self.uncheck_all_btn.setEnabled(True)
+        self.append_log(f"✓ Đã liệt kê {len(entries)} video. Bỏ tích những video không muốn tải.")
+        self._update_selected_count()
+
+    def on_list_failed(self, message):
+        self.append_log("❌ " + message)
+        self._set_listing(False)
+
+    def _set_all_checks(self, checked):
+        state = Qt.Checked if checked else Qt.Unchecked
+        self.video_list.blockSignals(True)
+        for i in range(self.video_list.count()):
+            self.video_list.item(i).setCheckState(state)
+        self.video_list.blockSignals(False)
+        self._update_selected_count()
+
+    def _checked_entries(self):
+        out = []
+        for i in range(self.video_list.count()):
+            item = self.video_list.item(i)
+            if item.checkState() == Qt.Checked:
+                out.append(item.data(Qt.UserRole))
+        return out
+
+    def _update_selected_count(self, *args):
+        n = len(self._checked_entries())
+        total = self.video_list.count()
+        if total:
+            self.select_label.setText(f"Chọn video để tải:  {n}/{total} đã chọn")
+        else:
+            self.select_label.setText("Chọn video để tải:")
+
+    def start_download(self):
+        entries = self._checked_entries()
+        if not entries:
+            self.append_log("⚠ Hãy bấm “Lấy danh sách video” rồi tích chọn video cần tải.")
+            return
+
         self.progress.setValue(0)
         self._set_running(True)
 
@@ -255,7 +340,7 @@ class MainWindow(QMainWindow):
         n_songs = SONG_OPTIONS[self.song_combo.currentIndex()][1]
 
         self.worker = DownloadWorker(
-            url, sort_mode, count, self.out_dir,
+            entries, self.out_dir,
             download_thumbnail=self.thumb_check.isChecked(),
             make_video=make_video,
             bg_style=bg_style,
@@ -280,12 +365,22 @@ class MainWindow(QMainWindow):
         self.append_log(("\n✅ " if success else "\n❌ ") + message)
         self._set_running(False)
 
+    def _set_listing(self, listing):
+        """Khoá UI khi đang lấy danh sách (bước 1)."""
+        for w in (self.fetch_btn, self.url_input, self.sort_combo,
+                  self.download_btn, self.check_all_btn, self.uncheck_all_btn):
+            w.setEnabled(not listing)
+        self.fetch_btn.setText("⏳ Đang lấy..." if listing else "🔎  Lấy danh sách video")
+
     def _set_running(self, running):
         self.download_btn.setEnabled(not running)
         self.cancel_btn.setEnabled(running)
         self.url_input.setEnabled(not running)
         self.sort_combo.setEnabled(not running)
-        self.count_combo.setEnabled(not running)
+        self.fetch_btn.setEnabled(not running)
+        self.video_list.setEnabled(not running)
+        self.check_all_btn.setEnabled(not running)
+        self.uncheck_all_btn.setEnabled(not running)
         self.browse_btn.setEnabled(not running)
         self.thumb_check.setEnabled(not running)
         self.video_check.setEnabled(not running)
